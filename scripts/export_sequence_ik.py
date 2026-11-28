@@ -180,6 +180,13 @@ def export_episode(job, args, settings):
             np.testing.assert_array_equal(state['optimized_states'][:, 7:14], original[:, 7:14])
             np.testing.assert_array_equal(action['optimized_actions'][:, 7:14], original[:, 21:28])
         rows, intervals, counts = select_frames(state, action, args)
+        if getattr(args, 'common_intervals', None) is not None:
+            shared = args.common_intervals[key]
+            if any(not any(lo <= a < b <= hi for lo, hi in intervals) for a, b in shared):
+                raise ValueError(f'Common intervals cross an invalid frame or joint jump: {key}')
+            intervals = shared
+            counts.update(retained_frames=sum(b - a for a, b in intervals),
+                          usable_chunks=sum(b - a - args.chunk_length + 1 for a, b in intervals))
         conversion = dict(signature=signature, source_episode=source.name, base_mode=args.base_mode,
                           action_solver=action['solver'], state_solver=state['solver'],
                           camera_from_base=state['camera_from_base'].tolist(),
@@ -188,6 +195,8 @@ def export_episode(job, args, settings):
                           normalized=False, **settings['filters'])
         if args.base_mode == 'right_anchor':
             conversion.update(anchor_frame='right_arm', retarget_sides=['left'])
+        if 'time_alignment' in metadata:
+            conversion['timing'] = metadata['time_alignment']
         result = dict(episode=key, split=split, signature=signature, status='complete',
                       segments=len(intervals), intervals=intervals, **counts)
         if args.dry_run:
@@ -211,7 +220,17 @@ def export_episode(job, args, settings):
             segment = work / name
             segment.mkdir(parents=True)
             np.asarray(rows[begin:end], dtype=np.float64).tofile(segment / 'states_actions.bin')
-            export_video(source / VIDEO, segment / VIDEO, begin, end, len(original), info)
+            shared_root = getattr(args, 'reuse_videos_from', None)
+            if shared_root is None:
+                export_video(source / VIDEO, segment / VIDEO, begin, end, len(original), info)
+            else:
+                shared = shared_root / split / name
+                saved = json.loads((shared / 'episode_metadata.json').read_text())
+                if (saved['source_frame_range'] != [begin, end]
+                        or saved['sequence_ik']['source_episode'] != source.name
+                        or not (shared / VIDEO).is_file()):
+                    raise ValueError(f'Shared RGB frames differ: {shared}')
+                (segment / VIDEO).symlink_to((shared / VIDEO).resolve())
             save_json(segment / 'episode_metadata.json', segment_metadata(metadata, begin, end, name, conversion))
             if subtasks:
                 save_json(segment / 'subtasks.json', {str(i - begin): value for frame, value in subtasks.items()
@@ -243,6 +262,8 @@ def main():
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--episodes', nargs='+', help='Optional episode IDs or prefixes for a pilot')
     parser.add_argument('--dry-run', action='store_true', help='Count segments/chunks without writing episodes or videos')
+    parser.add_argument('--intervals', type=Path, help='Common frame intervals for paired experiments')
+    parser.add_argument('--reuse-videos-from', type=Path, help='Link matching filtered RGB clips from another export')
     args = parser.parse_args()
     for name in ('source_root', 'action_results', 'state_results', 'output'):
         setattr(args, name, getattr(args, name).expanduser().resolve())
@@ -261,6 +282,12 @@ def main():
     settings = dict(source_root=str(args.source_root), action_results=str(args.action_results),
                     state_results=str(args.state_results), filters=filters,
                     script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+    if args.intervals:
+        args.common_intervals = json.loads(args.intervals.read_text())['intervals']
+        settings['common_intervals_sha256'] = hashlib.sha256(args.intervals.read_bytes()).hexdigest()
+    if args.reuse_videos_from:
+        args.reuse_videos_from = args.reuse_videos_from.expanduser().resolve()
+        settings['reuse_videos_from'] = str(args.reuse_videos_from)
     if args.base_mode != 'median':
         settings['base_mode'] = args.base_mode
     args.output.mkdir(parents=True, exist_ok=True)

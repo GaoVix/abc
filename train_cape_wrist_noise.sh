@@ -18,6 +18,7 @@ export PYTHONUNBUFFERED=1 PYTHONFAULTHANDLER=1 WANDB_MODE=online
 # Match the filtered three-stage XML-base dataset used by the old retarget run.
 "$REPO/.venv/bin/python" - "$DATA_ROOT" "$SOURCE_ROOT" <<'PY'
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -30,7 +31,13 @@ assert config["filters"] == dict(position_tolerance_mm=.1, rotation_tolerance_de
 summary = json.loads((root / "summary.json").read_text())
 assert summary["status"] == "complete" and summary["failed"] == 0, summary
 assert summary["base_mode"] == "xml" and summary["sim_handling"] == "original", summary
-assert summary["totals"]["usable_chunks"] == 5488467, summary["totals"]
+if os.environ.get("TIMEOFFSET_CASE"):
+    experiment = json.loads((root / "timeoffset_experiment.json").read_text())
+    assert experiment["status"] == "complete" and experiment["case"] == os.environ["TIMEOFFSET_CASE"], experiment
+    assert experiment["time_basis"] == "official_30hz_grid", experiment
+    assert summary["totals"]["usable_chunks"] == experiment["usable_chunks"], summary["totals"]
+else:
+    assert summary["totals"]["usable_chunks"] == 5488467, summary["totals"]
 for split in ("train_real", "val_real"):
     path = next(iter(sorted((root / split).glob("episode_*/episode_metadata.json"))), None)
     if path is None:

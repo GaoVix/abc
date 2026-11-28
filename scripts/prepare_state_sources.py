@@ -16,7 +16,7 @@ from mcap_protobuf.decoder import DecoderFactory
 from abc_minimal.export_mcap import ACTION_TOPICS, CAMERAS, STATE_TOPICS, TICK_NS, floor_indices
 
 
-def read_mcap(path):
+def read_mcap_streams(path):
     scalar = {topic: [] for topic, _ in STATE_TOPICS + ACTION_TOPICS}
     camera_topics = [topic for _, topic in CAMERAS] + ['/top-camera', '/top-left-camera', '/top-right-camera']
     cameras, decoders = {}, {}
@@ -32,6 +32,11 @@ def read_mcap(path):
                 cameras.setdefault(channel.topic, []).append(message.log_time)
     for rows in (*scalar.values(), *cameras.values()):
         rows.sort(key=lambda row: row[0] if isinstance(row, tuple) else row)
+    return scalar, cameras
+
+
+def read_mcap(path):
+    scalar, cameras = read_mcap_streams(path)
     if '/top-left-camera' in cameras and '/top-right-camera' in cameras:
         top = '/top-left-camera' if hashlib.sha1(path.parent.name.encode()).digest()[0] % 2 == 0 else '/top-right-camera'
     else:

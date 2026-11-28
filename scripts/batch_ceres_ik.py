@@ -66,7 +66,7 @@ def active(record, stage, **extra):
 
 def clipped_targets(record):
     with np.load(record['source']) as saved:
-        original = saved[CONFIG.get('input_stream', 'actions')].astype(np.float64)
+        original = saved[CONFIG.get('source_stream', CONFIG.get('input_stream', 'actions'))].astype(np.float64)
         targets = saved['targets_camera'].copy() if 'targets_camera' in saved else None
     model, data = SOURCE_MODELS[record['kind']], SOURCE_DATA[record['kind']]
     joints = np.array([[model.joint(f'{side}_joint{i}').id for i in range(1, 7)] for side in SIDES])
@@ -183,7 +183,8 @@ def prepare(record, directory):
                         targets_camera=targets, camera_from_base=REFERENCE, world_from_camera=WORLD_FROM_CAMERA,
                         base_mode=CONFIG.get('base_mode', 'median'), episode=record['key'], source_path=record['source'],
                         segment_bounds_left=arms[0]['segment_bounds'], segment_bounds_right=arms[1]['segment_bounds'],
-                        frame_indices=np.arange(len(actions)), timing_mode='official_causal_no_interpolation_no_timeoffset',
+                        frame_indices=np.arange(len(actions)),
+                        timing_mode=CONFIG.get('timing_mode', 'official_causal_no_interpolation_no_timeoffset'),
                         clipped_joint_counts=clipped)
     temporary.replace(directory / 'input.npz')
     write_json(directory / 'missing_candidates.json',
