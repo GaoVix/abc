@@ -303,18 +303,26 @@ def write_common_intervals(work):
 
 def attach_rgb(args, settings, case):
     root = args.work_dir / 'aligned' / case
+    legacy_rgb_metadata = 0
     for row in settings['episodes']:
         source = args.source_root / row['split'] / row['episode']
         metadata = json.loads((source / 'episode_metadata.json').read_text())
         if metadata.get('sequence_ik') or metadata.get('joint_conversion') or metadata['alignment'] != 'fixed_clock_30hz_causal':
             raise ValueError(f'Expected original official RGB/state export: {source}')
         with np.load(args.work_dir / 'sources/real/sources' / ('real_' + row['episode'] + '.npz')) as saved:
-            np.testing.assert_array_equal(metadata['top_camera_timestamps_ns'], saved['top_camera_timestamps_ns'])
+            # Older official exports saved the fixed clock, but not the selected
+            # top-image timestamps. Those timestamps never set our query clock.
+            if 'top_camera_timestamps_ns' in metadata:
+                np.testing.assert_array_equal(metadata['top_camera_timestamps_ns'], saved['top_camera_timestamps_ns'])
+            else:
+                legacy_rgb_metadata += 1
             expected_grid = metadata['t0_ns'] + (np.arange(metadata['num_steps'], dtype=np.int64) + 1) * metadata['tick_ns']
             np.testing.assert_array_equal(saved['grid_timestamps_ns'], expected_grid)
             if (str(saved['time_basis']) != TIME_BASIS or int(saved['tick_ns']) != metadata['tick_ns']
                     or int(saved['t0_ns']) != metadata['t0_ns'] or len(saved['states']) != metadata['num_steps']):
                 raise ValueError(f'Official frame clock differs: {source}')
+            if (source / 'states_actions.bin').stat().st_size != metadata['num_steps'] * 28 * 8:
+                raise ValueError(f'Original state/action row count differs from the official clock: {source}')
             rows = np.concatenate((saved['states'], saved['actions_shifted' if case == 'both' else 'actions_unshifted']), axis=1)
             offset = float(saved['offset_seconds'])
         destination = root / row['split'] / row['episode']
@@ -343,6 +351,9 @@ def attach_rgb(args, settings, case):
                 target.symlink_to((source / name).resolve())
             elif target.exists() and target.resolve() != (source / name).resolve():
                 raise ValueError(f'Aligned RGB/prompt link changed: {target}')
+    if legacy_rgb_metadata:
+        print(f'{case}: verified official 30 Hz clock and state/action row counts for '
+              f'{legacy_rgb_metadata} legacy episodes without per-image timestamp metadata', flush=True)
     return root
 
 
