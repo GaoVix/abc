@@ -4,7 +4,7 @@ set -euo pipefail
 cd /mnt/afs/L202500703/abc
 unset MUJOCO_GL
 
-CHECKPOINT="${CHECKPOINT:-/data/cape_timeoffset_train_queue_20261128_151325_8EZKPs/state_only/100000.pt}"
+CHECKPOINT="${CHECKPOINT:-/data/cape_timeoffset_train_queue_20261128_151325_8EZKPs/both/100000.pt}"
 [[ -s "$CHECKPOINT" ]] || { echo "Checkpoint not found: $CHECKPOINT" >&2; exit 1; }
 
 GPU_ID=0
@@ -14,7 +14,7 @@ seeds=(
 
 for seed in "${seeds[@]}"; do
     POLICY_SEED="$seed"
-    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_cape_wrists_topavg_timeoffset_state_only_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
+    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_cape_wrists_topavg_timeoffset_both_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
 
     mkdir -p "$EVAL_OUTPUT_DIR"
 
