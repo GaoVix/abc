@@ -10,6 +10,7 @@ CALIBRATION_PATH="${CALIBRATION_PATH:-$STORAGE/cape_calibration/calibrations.jso
 MODEL_DIR="${MODEL_DIR:-$STORAGE/cape_calibration/models}"
 PRETRAINED_CKPT="${PRETRAINED_CKPT:-$REPO/cache/abc_dit_xl_200k_model.pt}"
 BATCH_SIZE="${BATCH_SIZE:-88}"
+MIXTURE_PRESET="${MIXTURE_PRESET:-load_the_plates_into_the_dish_rack}"
 TRAIN_OUTPUT_DIR="${TRAIN_OUTPUT_DIR:-$STORAGE/output/dit_three_stage_filtered_cape_wrists_topavg_noise40_bs${BATCH_SIZE}_$(date +%Y%m%d_%H%M%S)}"
 
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -98,7 +99,7 @@ exec "$REPO/.venv/bin/torchrun" --standalone --nproc-per-node 4 train.py \
   --model.cape-reference-frame top_average \
   --cache-root "$DATA_ROOT" --output-dir "$TRAIN_OUTPUT_DIR" \
   --pretrained-ckpt-name "$PRETRAINED_CKPT" \
-  --mixture-preset load_the_plates_into_the_dish_rack --flow.state-noise-snr 40 \
+  --mixture-preset "$MIXTURE_PRESET" --flow.state-noise-snr 40 \
   --batch-size "$BATCH_SIZE" --num-workers 16 --train-steps 100000 \
   --log-every 5 --log-wandb --wandb-project abc-dishrack \
   --val-every 1000 --ckpt-every 30000

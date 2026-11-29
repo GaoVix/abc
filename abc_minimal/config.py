@@ -145,6 +145,11 @@ MIXTURE_PRESETS: dict[str, list[MixtureComponent]] = {
         MixtureComponent("train_real", "val_real", 0.8, "load_the_plates_into_the_dish_rack"),
         MixtureComponent("train_sim", "val_sim", 0.2, "sim_load_the_plates_into_the_dish_rack"),
     ],
+    "load_the_plates_into_the_dish_rack_real_only": [
+        MixtureComponent("train_real", "val_real", 1.0, "load_the_plates_into_the_dish_rack"),
+        # Zero training probability; retain the original val_sim evaluation.
+        MixtureComponent("train_sim", "val_sim", 0.0, "sim_load_the_plates_into_the_dish_rack"),
+    ],
     # Single-task sim finetuning: point --cache-root at a cache holding exactly
     # one task's episodes (prepare.py --sim-data <task> into a fresh root). The
     # component reads everything under train_sim/, and each episode's own
@@ -177,7 +182,8 @@ class TrainConfig:
     train_steps: int = 75_000
 
     mixture_preset: Literal[
-        "bottles", "tshirt", "sim_task", "load_the_plates_into_the_dish_rack"
+        "bottles", "tshirt", "sim_task", "load_the_plates_into_the_dish_rack",
+        "load_the_plates_into_the_dish_rack_real_only"
     ] = "bottles"
     mixture: list[MixtureComponent] = field(default_factory=list)
 
@@ -450,11 +456,11 @@ def validate_train_config(
         )
     if (
         not components
-        or any(not math.isfinite(w) or w <= 0 for w in weights)
+        or any(not math.isfinite(w) or w < 0 for w in weights)
         or not math.isclose(sum(weights), 1.0, rel_tol=0.0, abs_tol=1e-6)
     ):
         errors.append(
-            f"mixture weights must be positive and sum to 1.0, "
+            f"mixture weights must be non-negative and sum to 1.0, "
             f"got {sum(weights) if weights else 0:.8g}"
         )
 
