@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CHECKPOINT="/mnt/afs/L202500703/abc_storage/output/dit_baseline_real_joint_noise_snr40_bs88_20261121_065805/100000.pt"
+CHECKPOINT="/data/dit_three_stage_filtered_cape_wrists_topavg_noise40_real_only_bs88_20261129_175736/100000.pt"
+[[ -s "$CHECKPOINT" ]] || { echo "Checkpoint not found: $CHECKPOINT" >&2; exit 1; }
 
 cd /mnt/afs/L202500703/abc
 unset MUJOCO_GL
@@ -13,7 +14,7 @@ seeds=(
 
 for seed in "${seeds[@]}"; do
     POLICY_SEED="$seed"
-    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_baseline_noise40_bs88_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
+    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_cape_wrists_topavg_real_only_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
 
     mkdir -p "$EVAL_OUTPUT_DIR"
 
@@ -23,6 +24,9 @@ for seed in "${seeds[@]}"; do
     nohup .venv/bin/python eval_policy.py \
     --checkpoint "$CHECKPOINT" \
     --policy dit \
+    --model.use-cape \
+    --model.cape-camera-keys left right \
+    --model.cape-reference-frame top_average \
     --task dishrack \
     --gpu-id "$GPU_ID" \
     --num-worlds 100 \
@@ -61,7 +65,7 @@ seeds=(
 
 for seed in "${seeds[@]}"; do
     POLICY_SEED="$seed"
-    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_baseline_noise40_bs88_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
+    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_cape_wrists_topavg_real_only_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
 
     mkdir -p "$EVAL_OUTPUT_DIR"
 
@@ -71,6 +75,9 @@ for seed in "${seeds[@]}"; do
     nohup .venv/bin/python eval_policy.py \
     --checkpoint "$CHECKPOINT" \
     --policy dit \
+    --model.use-cape \
+    --model.cape-camera-keys left right \
+    --model.cape-reference-frame top_average \
     --task dishrack \
     --gpu-id "$GPU_ID" \
     --num-worlds 100 \
@@ -109,7 +116,7 @@ seeds=(
 
 for seed in "${seeds[@]}"; do
     POLICY_SEED="$seed"
-    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_baseline_noise40_bs88_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
+    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_cape_wrists_topavg_real_only_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
 
     mkdir -p "$EVAL_OUTPUT_DIR"
 
@@ -119,6 +126,9 @@ for seed in "${seeds[@]}"; do
     nohup .venv/bin/python eval_policy.py \
     --checkpoint "$CHECKPOINT" \
     --policy dit \
+    --model.use-cape \
+    --model.cape-camera-keys left right \
+    --model.cape-reference-frame top_average \
     --task dishrack \
     --gpu-id "$GPU_ID" \
     --num-worlds 100 \
@@ -157,7 +167,7 @@ seeds=(
 
 for seed in "${seeds[@]}"; do
     POLICY_SEED="$seed"
-    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_baseline_noise40_bs88_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
+    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_cape_wrists_topavg_real_only_xml_direct_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
 
     mkdir -p "$EVAL_OUTPUT_DIR"
 
@@ -167,6 +177,9 @@ for seed in "${seeds[@]}"; do
     nohup .venv/bin/python eval_policy.py \
     --checkpoint "$CHECKPOINT" \
     --policy dit \
+    --model.use-cape \
+    --model.cape-camera-keys left right \
+    --model.cape-reference-frame top_average \
     --task dishrack \
     --gpu-id "$GPU_ID" \
     --num-worlds 100 \
