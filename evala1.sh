@@ -7,7 +7,7 @@ unset MUJOCO_GL
 CHECKPOINT="/data/dit_three_stage_filtered_cape_wrists_topavg_noise40_real_only_bs88_20261129_175736/100000.pt"
 [[ -s "$CHECKPOINT" ]] || { echo "Checkpoint not found: $CHECKPOINT" >&2; exit 1; }
 
-GPU_ID=1
+GPU_ID=0
 seeds=(
     809028483	1137129688	257568292	530360079	2137946100
 )
