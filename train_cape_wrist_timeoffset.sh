@@ -15,19 +15,23 @@ export SOURCE_ROOT="$IK_WORK_DIR/aligned/$TIMEOFFSET_CASE"
 export BATCH_SIZE=88 SKIP_CAMERA_PREPARE=1 PROBE_BATCH_SIZE=0
 export TRAIN_OUTPUT_DIR="${TRAIN_OUTPUT_DIR:-$STORAGE/output/dit_cape_wrists_topavg_noise40_timeoffset_${TIMEOFFSET_CASE}_bs88_$(date +%Y%m%d_%H%M%S)}"
 
-"$REPO/.venv/bin/python" - "$DATA_PAIR_ROOT" <<'PY'
+"$REPO/.venv/bin/python" - "$DATA_PAIR_ROOT" "${TIMEOFFSET_SAMPLING_METHOD:-cubic}" <<'PY'
 import hashlib
 import json
 from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
+sampling = sys.argv[2]
 markers = []
 for case in ("both", "state_only"):
     path = root / case
     marker = json.loads((path / "timeoffset_experiment.json").read_text())
     assert marker["case"] == case and marker["status"] == "complete", marker
     assert marker["time_basis"] == "official_30hz_grid", marker
+    assert marker.get("sampling_method", "cubic") == sampling, "Dataset temporal sampling differs from the launcher"
+    if sampling == "official_causal":
+        assert marker["interpolation"] == "none" and marker["unshifted_actions_match_official"], marker
     assert marker["scope"] == "full" and marker["real_sequences"] == 1261 and marker["sim_sequences"] == 3253, marker
     assert marker["paired_state_and_rgb_verified"], marker
     assert marker["cape_camera_keys"] == ["left", "right"] and marker["camera_reference_frame"] == "top_average", marker
@@ -35,7 +39,7 @@ for case in ("both", "state_only"):
     markers.append(marker)
 for key in ("common_intervals_sha256", "camera_average_sha256", "calibration_sha256", "usable_chunks"):
     assert markers[0][key] == markers[1][key], key
-print("Paired time-offset datasets verified on the official fixed 30 Hz grid; wrist-only CaPE, 40 dB noise, BS88 x 4, 100k updates.")
+print(f"Paired time-offset datasets verified: sampling={sampling}, official fixed 30 Hz grid; wrist-only CaPE, 40 dB noise, BS88 x 4, 100k updates.")
 PY
 
 # Reuse the previous wrist-only training command and optimizer settings exactly.
