@@ -302,36 +302,53 @@ def run_case(label, entry, output, gpu_id, stride, checkpoint):
 def comparison_video(results, output):
     import imageio.v2 as imageio
     import numpy as np
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFont
 
     from itertools import zip_longest
-    readers = {key: imageio.get_reader(value["videos"]["top"]) for key, value in results.items()}
+    camera_keys = ("top", "left", "right")
+    readers = {}
+    for key in ("success", "failure"):
+        if tuple(results[key]["videos"]["camera_order"]) != camera_keys:
+            raise ValueError("Comparison requires top, left and right camera order")
     fps = results["success"]["videos"]["fps"]
     if fps != results["failure"]["videos"]["fps"]:
         raise ValueError("Comparison requires the same physics/video clock")
-    path, last = output / "real_only_success_vs_failure_top.mp4", {}
+    path, last = output / "real_only_success_vs_failure_three_views.mp4", {}
+    header_height = 40
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 24)
+    except OSError:
+        font = ImageFont.load_default()
     options = dict(fps=fps, codec="libx264rgb", pixelformat="rgb24", quality=None,
                    macro_block_size=1, output_params=["-crf", "0", "-preset", "fast"])
     try:
+        for key in ("success", "failure"):
+            # Also support a downloaded/extracted bundle at a new location.
+            local = output / key / "three_views.mp4"
+            source = local if local.is_file() else Path(results[key]["videos"]["three_views"])
+            readers[key] = imageio.get_reader(str(source))
         with imageio.get_writer(str(path), **options) as writer:
             for pair in zip_longest(readers["success"], readers["failure"]):
-                finished = {}
                 for key, frame in zip(("success", "failure"), pair):
-                    finished[key] = frame is None
                     if frame is not None:
                         last[key] = frame
+                if len(last) != 2:
+                    raise ValueError("Both source videos must contain frames")
                 height, width = last["success"].shape[:2]
-                canvas = Image.new("RGB", (width * 2, height + 48), "#161a20")
+                if last["failure"].shape != last["success"].shape or width % 3:
+                    raise ValueError("Three-view videos must have equal dimensions and three equal columns")
+                row_height = height + header_height
+                canvas = Image.new("RGB", (width, row_height * 2), "#161a20")
                 draw = ImageDraw.Draw(canvas)
-                for column, key in enumerate(("success", "failure")):
-                    result = results[key]
-                    canvas.paste(Image.fromarray(last[key]), (column * width, 48))
-                    actual = "SUCCESS" if result["replay_success"] else "FAILURE"
-                    text = (f"REAL-ONLY | historical {key.upper()} | replay {actual} | "
-                            f"policy seed {result['policy_seed']} | world {result['world_index']:03d}")
-                    if finished[key]:
-                        text += " | END (last frame held)"
-                    draw.text((column * width + 10, 14), text, fill="white")
+                for row, key in enumerate(("success", "failure")):
+                    y = row * row_height
+                    canvas.paste(Image.fromarray(last[key]), (0, y + header_height))
+                    actual = "Success" if results[key]["replay_success"] else "Failure"
+                    color = "#75df9b" if results[key]["replay_success"] else "#ff9292"
+                    draw.text((12, y + 5), actual, font=font, fill=color)
+                    for column, title in enumerate(("Top", "Left wrist", "Right wrist")):
+                        draw.text(((column + 0.5) * width / 3, y + 5), title,
+                                  font=font, fill="white", anchor="mt")
                 writer.append_data(np.asarray(canvas))
     finally:
         for reader in readers.values():
@@ -348,10 +365,19 @@ def main():
                         help="Render every control step by default; does not change inference")
     parser.add_argument("--checkpoint", type=Path, help="Optional relocated copy of the real-only checkpoint")
     parser.add_argument("--select-only", action="store_true", help="Read summaries only; no model or GPU loading")
+    parser.add_argument("--compose-only", action="store_true",
+                        help="Combine an existing result's three-view videos; no inference or GPU needed")
     args = parser.parse_args()
     if args.render_stride < 1:
         parser.error("--render-stride must be positive")
     output = args.output.resolve()
+    if args.compose_only:
+        if args.select_only:
+            parser.error("Choose --compose-only or --select-only")
+        saved = json.loads((output / "summary.json").read_text())
+        comparison = comparison_video(saved["results"], output)
+        print(f"Video: {comparison}", flush=True)
+        return
     if output.exists() and any(p.name not in ("replay.log", "replay.pid") for p in output.iterdir()):
         raise FileExistsError(f"Use a fresh diagnostic output directory: {output}")
     report = select_cases(args.root)
