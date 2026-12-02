@@ -186,6 +186,18 @@ def replay_config(entry, output, gpu_id, checkpoint=None):
                          clip=ClipConfig(**saved.get("clip", {})))
 
 
+def verify_replay_physics(scene, historical):
+    from abc_minimal.eval_policy import resolved_physics
+
+    # CheckedScene adds one layer around SimTaskEnv. The resolver follows only
+    # one .env link, so start at SimTaskEnv to reach the native MuJoCo settings.
+    current = resolved_physics(scene.env)
+    if current is None or current != historical:
+        raise ValueError(f"Current physics differs from the historical evaluation: "
+                         f"current={current}, historical={historical}")
+    return current
+
+
 def render_raw(env, output, stride, camera_keys):
     import imageio.v2 as imageio
     import mujoco
@@ -225,7 +237,7 @@ def run_case(label, entry, output, gpu_id, stride, checkpoint):
     from PIL import Image
     from abc_minimal.determinism import configure_determinism
     from abc_minimal.eval_policy import (
-        _make_env, build_summary, resolve_prefix_length, resolve_prompt, resolved_physics, rollout_worlds,
+        _make_env, build_summary, resolve_prefix_length, resolve_prompt, rollout_worlds,
     )
     from abc_minimal.policy import DiTInferencePolicy
     from scripts.retest_xml_policy_failure_case import CheckedScene, RecordedPolicy
@@ -257,9 +269,8 @@ def run_case(label, entry, output, gpu_id, stride, checkpoint):
     env = CaptureScene(_make_env(config, tuple(config.model.camera_keys)),
                        entry["world"]["randomization"])
     try:
-        physics = resolved_physics(env)
-        if physics != entry["physics"]:
-            raise ValueError("Current physics differs from the historical evaluation")
+        physics = verify_replay_physics(env, entry["physics"])
+        print("[physics verified] " + json.dumps(physics), flush=True)
         print(f"{label}: real-only checkpoint={config.checkpoint}; "
               f"policy_seed={config.policy_seed}; original_world={config.world_indices[0]}", flush=True)
         worlds = rollout_worlds(config, policy, env, config.prefix_length,
