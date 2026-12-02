@@ -4,8 +4,14 @@ set -euo pipefail
 cd /mnt/afs/L202500703/abc
 unset MUJOCO_GL
 
-CHECKPOINT="/data/dit_three_stage_filtered_cape_wrists_topavg_noise40_real_only_bs88_20261129_175736/100000.pt"
+TIMEOFFSET_CASE="${1:-state_only}"
+case "$TIMEOFFSET_CASE" in
+    state_only|both) ;;
+    *) echo 'Usage: bash evala2.sh state_only|both' >&2; exit 1 ;;
+esac
+CHECKPOINT="/data/cape_timeoffset_train_queue_20261128_151325_8EZKPs/$TIMEOFFSET_CASE/100000.pt"
 [[ -s "$CHECKPOINT" ]] || { echo "Checkpoint not found: $CHECKPOINT" >&2; exit 1; }
+printf 'CASE=%s\nCHECKPOINT=%s\n' "$TIMEOFFSET_CASE" "$CHECKPOINT"
 
 GPU_ID=0
 seeds=(
@@ -14,7 +20,7 @@ seeds=(
 
 for seed in "${seeds[@]}"; do
     POLICY_SEED="$seed"
-    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_cape_wrists_topavg_real_only_xml_random6d_slsqp_pink_init_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
+    EVAL_OUTPUT_DIR="/mnt/afs/L202500703/abc_storage/output/eval_cape_wrists_topavg_timeoffset_${TIMEOFFSET_CASE}_xml_random6d_slsqp_pink_init_strict_100k_highres_pseed${POLICY_SEED}_$(date +%Y%m%d_%H%M%S)"
 
     mkdir -p "$EVAL_OUTPUT_DIR"
 
