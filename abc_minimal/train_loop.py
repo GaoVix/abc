@@ -75,6 +75,51 @@ def _distributed_context():
     return distributed, rank, world, local_rank, local_world, device
 
 
+def _init_wandb(config, *, rank, distributed):
+    """Finish logging startup on every rank before entering DDP forward.
+
+    Rank zero can spend minutes authenticating or creating the online run.
+    Use a CPU group for that wait so other ranks cannot enqueue DDP's first
+    NCCL buffer broadcast and hit its timeout while rank zero is still in W&B.
+    Requested logging must either initialize or fail on all ranks together.
+    """
+    if not config.log_wandb:
+        return None
+
+    startup_group = dist.new_group(backend="gloo") if distributed else None
+    wandb = None
+    error = None
+    status = [None]
+    try:
+        if rank == 0:
+            started = time.monotonic()
+            print("wandb: initializing run; distributed workers wait on CPU", flush=True)
+            try:
+                import wandb as _wandb
+
+                run = _wandb.init(project=config.wandb_project, config=asdict(config))
+                if run is None:
+                    raise RuntimeError("W&B did not create a run")
+                if os.environ.get("WANDB_MODE", "").lower() == "online" and getattr(
+                    getattr(run, "settings", None), "mode", None
+                ) != "online":
+                    raise RuntimeError("W&B did not initialize in the requested online mode")
+                wandb = _wandb
+                print(f"wandb: run initialized in {time.monotonic() - started:.1f}s", flush=True)
+            except Exception as exc:
+                error = exc
+                status[0] = f"{type(exc).__name__}: {exc}"
+        if distributed:
+            dist.broadcast_object_list(status, src=0, group=startup_group,
+                                       device=torch.device("cpu"))
+    finally:
+        if startup_group is not None:
+            dist.destroy_process_group(startup_group)
+    if status[0] is not None:
+        raise RuntimeError(f"W&B initialization failed; training has not started: {status[0]}") from error
+    return wandb
+
+
 def batch_to_device(batch, device, embedder, camera_keys):
     """Move a batch to the device and attach policy-specific conditioning.
 
@@ -435,16 +480,7 @@ def main(config: TrainConfig):
     )
     eef_fk = EEFPoseFK(norm_stats["actions"], device)
 
-    wandb = None
-    if config.log_wandb and rank == 0:
-        try:
-            import wandb as _wandb
-
-            wandb = _wandb
-            wandb.init(project=config.wandb_project, config=asdict(config))
-        except Exception as e:  # noqa: BLE001 - optional logging must not stop training
-            wandb = None
-            print(f"wandb disabled: {e}")
+    wandb = _init_wandb(config, rank=rank, distributed=distributed)
 
     if data_scope.checkpoint_writer:
         output_dir.mkdir(parents=True, exist_ok=True)
