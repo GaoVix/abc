@@ -134,7 +134,10 @@ def compatible_except_policy_seed(a, b):
             == {key: value for key, value in b["protocol"].items() if key != "policy_seed"})
 
 
-def select_cases(root):
+def select_cases(root, *, exclude_worlds=(), pair_index=0, same_scene_only=False):
+    if pair_index < 0:
+        raise ValueError("pair_index must be nonnegative")
+    excluded = set(exclude_worlds)
     real, mixed = read_runs(root, "real_only"), read_runs(root, "mixed")
     successes, failures = [], []
     for seed in SEEDS:
@@ -142,6 +145,8 @@ def select_cases(root):
             continue
         current = real[seed]
         for index in range(100):
+            if index in excluded:
+                continue
             world = current["worlds"][index]
             entry = case(current, world)
             if world.get("success") is True:
@@ -154,15 +159,30 @@ def select_cases(root):
     if not successes or not failures:
         raise ValueError(f"Cannot select both cases: real runs={len(real)}, mixed runs={len(mixed)}, "
                          f"real successes={len(successes)}, matched failures={len(failures)}")
-    # Prefer the same initial world for both real-only videos, when available.
-    chosen = next(((success, failure, previous)
-                   for failure, previous in failures for success in successes
-                   if same_scene(success, failure)
-                   and compatible_except_policy_seed(success, failure)), None)
-    success, failure, previous = chosen or (successes[0], *failures[0])
+    # Keep one pair per original world so additional selections show new scenes,
+    # rather than the same scene again with another policy seed.
+    pairs, seen_worlds = [], set()
+    for failure, previous in failures:
+        index = failure["world"]["world_index"]
+        if index in seen_worlds:
+            continue
+        success = next((entry for entry in successes
+                        if same_scene(entry, failure)
+                        and compatible_except_policy_seed(entry, failure)), None)
+        if success is not None:
+            pairs.append((success, failure, previous))
+            seen_worlds.add(index)
+    if not pairs and not same_scene_only:
+        pairs.append((successes[0], *failures[0]))
+    if pair_index >= len(pairs):
+        raise ValueError(f"Requested pair_index={pair_index}, but only {len(pairs)} distinct "
+                         f"scene pairs are available after excluding worlds {sorted(excluded)}")
+    success, failure, previous = pairs[pair_index]
     return dict(
         status="selected", eligible_runs=dict(real_only=len(real), mixed=len(mixed)),
         real_only_success_count=len(successes), matched_failure_count=len(failures),
+        distinct_scene_pair_count=len(pairs), pair_index=pair_index,
+        excluded_worlds=sorted(excluded),
         criteria="Both videos use the real-only model. Failure requires mixed SUCCESS and "
                  "real-only FAILURE with identical protocol, policy seed, world and saved scene.",
         same_initial_scene_between_videos=same_scene(success, failure),
@@ -367,9 +387,17 @@ def main():
     parser.add_argument("--select-only", action="store_true", help="Read summaries only; no model or GPU loading")
     parser.add_argument("--compose-only", action="store_true",
                         help="Combine an existing result's three-view videos; no inference or GPU needed")
+    parser.add_argument("--exclude-worlds", type=int, nargs="+", default=(),
+                        help="Skip original world indices already rendered")
+    parser.add_argument("--pair-index", type=int, default=0,
+                        help="Select another distinct scene pair, numbered from zero")
+    parser.add_argument("--same-scene-only", action="store_true",
+                        help="Require the real-only success and failure to share the exact initial scene")
     args = parser.parse_args()
     if args.render_stride < 1:
         parser.error("--render-stride must be positive")
+    if args.pair_index < 0 or any(index < 0 or index >= 100 for index in args.exclude_worlds):
+        parser.error("--pair-index must be nonnegative; --exclude-worlds must be original indices 0..99")
     output = args.output.resolve()
     if args.compose_only:
         if args.select_only:
@@ -380,7 +408,8 @@ def main():
         return
     if output.exists() and any(p.name not in ("replay.log", "replay.pid") for p in output.iterdir()):
         raise FileExistsError(f"Use a fresh diagnostic output directory: {output}")
-    report = select_cases(args.root)
+    report = select_cases(args.root, exclude_worlds=args.exclude_worlds,
+                          pair_index=args.pair_index, same_scene_only=args.same_scene_only)
     output.mkdir(parents=True, exist_ok=True)
     write_json(output / "selection.json", report)
     for label, entry in report["cases"].items():
