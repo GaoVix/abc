@@ -243,10 +243,11 @@ def full_sequence_state_stds(episodes, model_config):
             states = read_state_action_rows(path, 0, members[0][2], model_config)[
                 :, : model_config.state_dim
             ]
-        # A filtered right-anchor conversion can have unsolved left-arm frames.
-        # Use the complete sequence's finite IK states, never raw source joints.
+        # Filtered IK can leave unsolved frames outside the retained segments.
+        # Every domain uses the complete trajectory's finite IK rows; retained
+        # rows must still be finite and match below. Never use raw source joints.
         noise_states = states
-        if kind == "ik" and base_mode == "right_anchor" and states.ndim == 2:
+        if kind == "ik" and states.ndim == 2:
             noise_states = states[np.isfinite(states).all(axis=1)]
         if (
             states.ndim != 2 or states.shape[1] != model_config.state_dim
@@ -269,6 +270,8 @@ def full_sequence_state_stds(episodes, model_config):
                 actual = read_state_action_rows(ep_dir, 0, length, model_config)[
                     :, : model_config.state_dim
                 ]
+                if not np.isfinite(actual).all():
+                    raise ValueError(f"retained IK state contains nonfinite values: {ep_dir}")
                 np.testing.assert_array_equal(
                     actual, states[begin:end], err_msg=f"full-sequence state mismatch in {ep_dir}"
                 )
@@ -386,6 +389,8 @@ class EpisodeDataset(Dataset):
         operator_label_maps=None,
         norm_preset="auto",
         state_noise_snr=None,
+        state_noise_sim=False,
+        camera_average_path=None,
     ):
         if state_noise_snr is not None and (
             not np.isfinite(state_noise_snr) or state_noise_snr < 0
@@ -402,7 +407,8 @@ class EpisodeDataset(Dataset):
         if self.use_cape and model_config.cape_reference_frame in AVERAGE_CAMERA_FRAMES:
             # Use the dataset root before resolving a split symlink (notably train_sim).
             average = load_camera_average(
-                Path(data_dir).parent / "camera_average.json",
+                Path(camera_average_path) if camera_average_path is not None
+                else Path(data_dir).parent / "camera_average.json",
                 reference_frame=AVERAGE_CAMERA_FRAMES[model_config.cape_reference_frame],
             )
             self.cape_average_from_reference = np.linalg.inv(average)
@@ -433,9 +439,11 @@ class EpisodeDataset(Dataset):
         self._subtask_cache = {}
         self._operator_cache = {}
         self.cum = np.cumsum([usable for _, _, usable, _, _, _ in self.episodes])
-        if self.train and state_noise_snr is not None and Path(data_dir).name == "train_real":
+        noisy_splits = ("train_real", "train_sim") if state_noise_sim else ("train_real",)
+        split = Path(data_dir).name
+        if self.train and state_noise_snr is not None and split in noisy_splits:
             if model_config.state_dim != 14:
-                raise ValueError("real joint state noise requires the 14D bimanual state layout")
+                raise ValueError("joint state noise requires the 14D bimanual state layout")
             print(
                 f"[state noise] {Path(data_dir).name}: computing full-sequence std "
                 f"for {len(self.episodes)} training episodes (SNR={state_noise_snr:g} dB)",
@@ -452,7 +460,7 @@ class EpisodeDataset(Dataset):
                 flush=True,
             )
         elif self.train and state_noise_snr is not None:
-            print(f"[state noise] {Path(data_dir).name}: disabled; only train_real joints get noise",
+            print(f"[state noise] {split}: disabled; enabled training splits={noisy_splits}",
                   flush=True)
 
     def __len__(self):
@@ -642,14 +650,16 @@ def build_train_loader(config, components, norm_stats, data_scope, resume_step,
     Returns the loader plus the per-component datasets for logging."""
     prompt_config = getattr(config, "prompt", None)
     train_components = [
-        EpisodeDataset(Path(config.cache_root) / c.train_dir, norm_stats, train=True,
+        EpisodeDataset(config.data_path(c.train_dir), norm_stats, train=True,
                        default_task_name=c.task_name,
                        mask_state_ratio=config.flow.mask_state_ratio,
                        model_config=model_config,
                        prompt_config=prompt_config,
                        operator_label_maps=operator_label_maps,
                        norm_preset=norm_preset,
-                       state_noise_snr=config.flow.state_noise_snr)
+                       state_noise_snr=config.flow.state_noise_snr,
+                       state_noise_sim=getattr(config.flow, "state_noise_sim", False),
+                       camera_average_path=Path(config.cache_root) / "camera_average.json")
         for c in components
     ]
     component_weights = [c.weight for c in components]
@@ -684,14 +694,15 @@ def build_val_loaders(config, components, norm_stats, data_scope, model_config,
     Returns the loaders plus (name, dataset) pairs for logging."""
     prompt_config = getattr(config, "prompt", None)
     val_components = [
-        (c.val_dir, EpisodeDataset(Path(config.cache_root) / c.val_dir, norm_stats,
+        (c.val_dir, EpisodeDataset(config.data_path(c.val_dir), norm_stats,
                                    train=False,
                                    default_task_name=c.task_name,
                                    mask_state_ratio=config.flow.mask_state_ratio,
                                    model_config=model_config,
                                    prompt_config=prompt_config,
                                    operator_label_maps=operator_label_maps,
-                                   norm_preset=norm_preset))
+                                   norm_preset=norm_preset,
+                                   camera_average_path=Path(config.cache_root) / "camera_average.json"))
         for c in components
     ]
     val_loaders = {}

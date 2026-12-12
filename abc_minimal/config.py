@@ -40,11 +40,13 @@ class FlowConfig:
     num_diffusion_steps: int = 10
     # VLA policy only: independent noise/timestep draws per sample per step.
     num_diffusion_draws: int = 1
-    # RDT SNR formula, restricted to the 12 arm joints in train_real, before
-    # normalization: full_sequence_std * 10**(-SNR/20), in radians. Grippers
-    # and sim stay clean. IK segments share their complete final trajectory's
-    # std. None disables it; 40 dB means 1% of sequence std. Training only.
+    # RDT SNR formula on 12 arm joints, before normalization:
+    # full_sequence_std * 10**(-SNR/20), in radians. IK segments share their
+    # complete final trajectory's std. None disables noise; 40 dB means 1%.
+    # Grippers, action labels and validation stay clean.
     state_noise_snr: float | None = None
+    # Preserve the original real-only default; explicitly opt sim training in.
+    state_noise_sim: bool = False
 
 
 @dataclass
@@ -173,6 +175,10 @@ class TrainConfig:
     cache_root: str = field(
         default_factory=lambda: str(default_cache_root())
     )
+    # Optional existing processed-real root; sim and the shared mean stay in cache_root.
+    real_cache_root: str | None = None
+    # Optional physical sim dataset root; the shared mean stays in cache_root.
+    sim_cache_root: str | None = None
     # Where checkpoints are written. Defaults per policy when unset:
     # dit -> cache/finetune_checkpoints, vla -> cache/vla_checkpoints.
     output_dir: str | None = None
@@ -222,6 +228,14 @@ class TrainConfig:
 
     def resolve_mixture(self) -> list[MixtureComponent]:
         return self.mixture if self.mixture else MIXTURE_PRESETS[self.mixture_preset]
+
+    def data_path(self, split: str, cache_root: Path | None = None) -> Path:
+        root = cache_root or self.cache_root
+        if self.real_cache_root and split in ("train_real", "val_real"):
+            root = self.real_cache_root
+        elif self.sim_cache_root and split in ("train_sim", "val_sim"):
+            root = self.sim_cache_root
+        return Path(root).expanduser() / split
 
 
 @dataclass
@@ -464,7 +478,7 @@ def validate_train_config(
             f"got {sum(weights) if weights else 0:.8g}"
         )
 
-    required = [cache_root / p for c in components for p in (c.train_dir, c.val_dir)]
+    required = [config.data_path(p, cache_root) for c in components for p in (c.train_dir, c.val_dir)]
     if config.load_pretrained:
         required.append(checkpoint_path)
     if config.prompt.use_operator_id_as_prompt and config.prompt.operator_label_map_path:
