@@ -31,7 +31,9 @@ Startup checks the four split directories and segment counts (real 2264/54,
 sim 3716/202). It reuses completed data preparation rather than scanning every
 file again. The training loader retains its state/provenance and CaPE checks.
 
-The launcher runs detached with an exclusive lock, a fresh output directory,
+The launcher uses `nohup setsid` to run in a separate session/process group,
+so terminal Ctrl+C goes to the log viewer rather than torchrun. It uses an
+exclusive lock, a fresh output directory,
 `train.log`, `pid` and `exit_code`. Submission does not mean optimizer steps have
 started. Inspect the latest submission with:
 

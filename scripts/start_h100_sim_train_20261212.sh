@@ -9,6 +9,7 @@ if [[ ! -f "$LAUNCHER" || ! -f "$IK_DIR/real_sim_cape_cache/calibrated_sim_setup
   exit 2
 fi
 command -v flock >/dev/null
+command -v setsid >/dev/null
 OUTPUT_BASE="${IK_TRAIN_OUTPUT_BASE:-/data}"
 TRAIN_OUT="$(mktemp -d "$OUTPUT_BASE/dit_cape_calibrated_sim_topavg_noise40_real_sim_bs88_$(TZ=Asia/Taipei date +%Y%m%d_%H%M%S)_XXXXXX")"
 
@@ -42,7 +43,7 @@ export PREPARE_ONLY=0
 bash "$TRAIN_LAUNCHER"
 TRAIN
 
-nohup bash "$TRAIN_OUT/run.sh" "$IK_DIR" "$LAUNCHER" "$REPO_ROOT" > "$TRAIN_OUT/train.log" 2>&1 < /dev/null &
+nohup setsid bash "$TRAIN_OUT/run.sh" "$IK_DIR" "$LAUNCHER" "$REPO_ROOT" > "$TRAIN_OUT/train.log" 2>&1 < /dev/null &
 TASK_PID=$!
 printf '%s\n' "$TASK_PID" > "$TRAIN_OUT/pid"
 printf '%s\n' "$TRAIN_OUT" > "$IK_DIR/latest_training_submission.txt"
