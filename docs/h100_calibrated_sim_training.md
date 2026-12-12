@@ -1,6 +1,8 @@
 # Calibrated sim training on four H100s
 
-Run the versioned background launcher from the existing ABC environment:
+The background wrapper calls the ORIGINAL `train_cape_wrist_noise.sh` in the
+existing ABC environment. Only the prepared data roots and sim-noise opt-in are
+passed in; there is no separate training implementation:
 
 ```bash
 bash scripts/start_h100_sim_train_20261212.sh
@@ -39,3 +41,23 @@ tail -n 80 -f "$(cat /data/abc_sim_ik_20261212/latest_training_submission.txt)/t
 
 Execute scripts with `bash`; do not source them into the interactive web terminal.
 Code changes are distributed through GitHub. No setup archive is required.
+
+The previous wrapper unnecessarily moved XDG/Hugging Face/Torch/Inductor/Triton/
+CUDA extension/CUDA driver/W&B caches into `/data/.../runtime_cache`. Those
+overrides have been removed. Compiler caches use the original node defaults
+(Inductor/Triton under `/tmp`); `TMPDIR=/tmp` keeps worker IPC local. Logs and
+checkpoints still go to the fresh `/data` output directory. `torch.compile`,
+the model, training loop and optimizer are unchanged.
+
+Before the next formal submission, verify the exact H100 compiler/runtime:
+
+```bash
+TMPDIR=/tmp .venv/bin/torchrun --standalone --nproc-per-node 4 \
+  scripts/check_h100_compile_runtime.py
+```
+
+This small compatibility check loads no dataset, model or checkpoint and runs no
+optimizer. It checks all four GPUs compiling forward/backward kernels against
+the actual node-local cache, plus Unix-socket IPC. All four PASS lines and a zero
+exit status are required before formal training. It is not a completed DiT
+training step and does not justify claiming the formal job is running.

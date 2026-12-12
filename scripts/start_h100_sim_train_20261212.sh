@@ -3,7 +3,7 @@
 set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 IK_DIR="${IK_H100_DIR:-/data/abc_sim_ik_20261212}"
-LAUNCHER="${IK_TRAIN_LAUNCHER:-$REPO_ROOT/train_cape_calibrated_sim_h100.sh}"
+LAUNCHER="${IK_TRAIN_LAUNCHER:-$REPO_ROOT/train_cape_wrist_noise.sh}"
 if [[ ! -f "$LAUNCHER" || ! -f "$IK_DIR/real_sim_cape_cache/calibrated_sim_setup.json" ]]; then
   printf 'Prepared data or launcher missing. Mount the same /data on this four-GPU node.\n' >&2
   exit 2
@@ -29,14 +29,15 @@ printf '%s\n' "$TRAIN_OUTPUT_DIR" > "$IK_DIR/latest_training_output.txt"
 printf 'Training job started (checking paths before torchrun): %s\n' "$(date -Is)"
 export ABC_REPO="$3"
 export DATA_ROOT="$IK_DIR/real_sim_cape_cache"
-export REAL_CACHE=/mnt/afs/L202500703/abc_storage/dishrack_xml_default_real_ik_raw_sim
+export REAL_CACHE_ROOT=/mnt/afs/L202500703/abc_storage/dishrack_xml_default_real_ik_raw_sim
 export PACKAGE_ROOT="$IK_DIR/unpacked/abc_sim_ik_20261212"
-export SIM_CACHE="$PACKAGE_ROOT/dataset"
-export RUNTIME_CACHE="$IK_DIR/runtime_cache"
+export SIM_CACHE_ROOT="$PACKAGE_ROOT/dataset"
+export SKIP_CAMERA_PREPARE=1 PROBE_BATCH_SIZE=0 SIM_STATE_NOISE=1
+export BATCH_SIZE=88 MIXTURE_PRESET=load_the_plates_into_the_dish_rack
+unset TIMEOFFSET_CASE
+export TMPDIR=/tmp
+export WANDB_DIR="$TRAIN_OUTPUT_DIR/wandb"
 export PRETRAINED_CKPT="$ABC_REPO/cache/abc_dit_xl_200k_model.pt"
-export PYTHON_BIN="$ABC_REPO/.venv/bin/python"
-export TORCHRUN_BIN="$ABC_REPO/.venv/bin/torchrun"
-export CLIP_CACHE_DIR="${CLIP_CACHE_DIR:-/root/.cache/clip}"
 export PREPARE_ONLY=0
 bash "$TRAIN_LAUNCHER"
 TRAIN
