@@ -4,7 +4,7 @@ set -euo pipefail
 cd /mnt/afs/L202500703/abc
 unset MUJOCO_GL
 
-CHECKPOINT="/data/cape_timeoffset_causal_train_queue_20261202_035152_qvonAg/state_only/100000.pt"
+CHECKPOINT="/data/dit_cape_calibrated_sim_topavg_noise40_real_sim_bs88_20261212_153315_0w3IPj/100000.pt"
 [[ -s "$CHECKPOINT" ]] || { echo "Checkpoint not found: $CHECKPOINT" >&2; exit 1; }
 
 GPU_ID=0
