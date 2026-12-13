@@ -1,0 +1,124 @@
+{
+  "source": "/home/ps/Documents/projects/Align-Camera/output/abc_real_sparse_uncertainty_finger_models",
+  "cut_deg": 30,
+  "estimator": "per-joint median of per-state standard deviations",
+  "ranges_deg": {
+    "left_joint1": {
+      "min": 0.06736621807829593,
+      "median": 0.158903889522297,
+      "p95": 0.2380574704758456,
+      "max": 0.773509004041262
+    },
+    "left_joint2": {
+      "min": 0.04545431957623894,
+      "median": 0.12513014776203432,
+      "p95": 0.259023011097261,
+      "max": 0.6120967094266773
+    },
+    "left_joint3": {
+      "min": 0.08482677224592139,
+      "median": 0.25598453804412535,
+      "p95": 0.4139604281506224,
+      "max": 0.7639625389649769
+    },
+    "left_joint4": {
+      "min": 0.31380432520062584,
+      "median": 0.9053039048229079,
+      "p95": 1.477915259246847,
+      "max": 3.9783784202597983
+    },
+    "left_joint5": {
+      "min": 0.25782889529309416,
+      "median": 0.849808479746927,
+      "p95": 1.460216801562021,
+      "max": 4.184733610943098
+    },
+    "left_joint6": {
+      "min": 0.4279378486395629,
+      "median": 1.6835786316361672,
+      "p95": 3.148889485185102,
+      "max": 6.400055828634823
+    },
+    "right_joint1": {
+      "min": 0.08436060281470877,
+      "median": 0.14954191200693606,
+      "p95": 0.2215222147335238,
+      "max": 0.4361185335586136
+    },
+    "right_joint2": {
+      "min": 0.04128126981573921,
+      "median": 0.11821649246313995,
+      "p95": 0.21405512489541234,
+      "max": 0.5484460632984324
+    },
+    "right_joint3": {
+      "min": 0.09557014046247472,
+      "median": 0.21595217613711412,
+      "p95": 0.33731138486416656,
+      "max": 0.6644225971343554
+    },
+    "right_joint4": {
+      "min": 0.2584960756140995,
+      "median": 0.8317022520906888,
+      "p95": 1.4533458384477447,
+      "max": 3.413537350150629
+    },
+    "right_joint5": {
+      "min": 0.3630909144350858,
+      "median": 0.9451805449076203,
+      "p95": 1.5896856947575637,
+      "max": 8.625134293628989
+    },
+    "right_joint6": {
+      "min": 0.5770897187098596,
+      "median": 1.8669518454047977,
+      "p95": 3.424366860820226,
+      "max": 8.528528315809265
+    }
+  },
+  "highest_median": {
+    "episode": "episode_0cc1c433-9ba8-4970-94ca-2bc03b423dd2",
+    "joint": "right_joint5",
+    "std_deg": 8.625134293628989,
+    "rms_std_deg": 8.581005527449065
+  },
+  "example_6b53012b_right_j3": {
+    "rms_std_deg": 1.6853078944813993,
+    "median_std_deg": 0.20585204765025764
+  },
+  "sensitivity": {
+    "30": {
+      "retained_states": 314029,
+      "sequences_with_median": 1261,
+      "min_retained_states": 49,
+      "differences_on_sequences_with_median": {
+        "median_absolute_joint_change_deg": 0.0,
+        "p95_of_max_joint_change_by_sequence_deg": 0.0,
+        "sequences_with_any_joint_change_over_half_degree": 0,
+        "max_absolute_joint_change_deg": 0.0
+      }
+    },
+    "15": {
+      "retained_states": 304414,
+      "sequences_with_median": 1261,
+      "min_retained_states": 49,
+      "differences_on_sequences_with_median": {
+        "median_absolute_joint_change_deg": 0.001030810993022574,
+        "p95_of_max_joint_change_by_sequence_deg": 0.295114415517868,
+        "sequences_with_any_joint_change_over_half_degree": 22,
+        "max_absolute_joint_change_deg": 1.6750036801369976
+      }
+    },
+    "10": {
+      "retained_states": 291065,
+      "sequences_with_median": 1261,
+      "min_retained_states": 49,
+      "differences_on_sequences_with_median": {
+        "median_absolute_joint_change_deg": 0.003930224965096318,
+        "p95_of_max_joint_change_by_sequence_deg": 0.5458352521042489,
+        "sequences_with_any_joint_change_over_half_degree": 77,
+        "max_absolute_joint_change_deg": 2.9943948269177314
+      }
+    }
+  }
+}

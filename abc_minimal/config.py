@@ -47,6 +47,10 @@ class FlowConfig:
     state_noise_snr: float | None = None
     # Preserve the original real-only default; explicitly opt sim training in.
     state_noise_sim: bool = False
+    # Alternative real-only Gaussian sigma: per-sequence, per-joint median
+    # standard deviations in degrees from the calibration uncertainty CSV.
+    # Use directly after conversion to radians; mutually exclusive with SNR.
+    state_noise_uncertainty_path: str | None = None
 
 
 @dataclass
@@ -465,6 +469,13 @@ def validate_train_config(
     snr = config.flow.state_noise_snr
     if snr is not None and (not math.isfinite(snr) or snr < 0):
         errors.append("flow.state_noise_snr must be finite and non-negative, or None")
+    uncertainty = config.flow.state_noise_uncertainty_path
+    if uncertainty is not None:
+        if snr is not None or config.flow.state_noise_sim:
+            errors.append("uncertainty noise is real-only and excludes SNR noise; "
+                          "set flow.state_noise_snr=None and state_noise_sim=False")
+        if not Path(uncertainty).expanduser().is_file():
+            errors.append(f"joint uncertainty CSV not found: {uncertainty}")
     if config.policy == "vla":
         errors.extend(validate_vla_model_config(config.vla_model))
     else:

@@ -12,6 +12,14 @@ PRETRAINED_CKPT="${PRETRAINED_CKPT:-$REPO/cache/abc_dit_xl_200k_model.pt}"
 BATCH_SIZE="${BATCH_SIZE:-88}"
 MIXTURE_PRESET="${MIXTURE_PRESET:-load_the_plates_into_the_dish_rack}"
 TRAIN_OUTPUT_DIR="${TRAIN_OUTPUT_DIR:-$STORAGE/output/dit_three_stage_filtered_cape_wrists_topavg_noise40_bs${BATCH_SIZE}_$(date +%Y%m%d_%H%M%S)}"
+NOISE_ARGS=(--flow.state-noise-snr 40)
+if [[ -n "${STATE_NOISE_UNCERTAINTY_PATH:-}" ]]; then
+  NOISE_ARGS=(--flow.state-noise-snr None --flow.state-noise-uncertainty-path "$STATE_NOISE_UNCERTAINTY_PATH")
+  if [[ "${SIM_STATE_NOISE:-0}" == 1 || "${PROBE_BATCH_SIZE:-1}" != 0 ]]; then
+    echo 'Uncertainty noise requires SIM_STATE_NOISE=0 and PROBE_BATCH_SIZE=0.' >&2
+    exit 2
+  fi
+fi
 
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export PYTHONUNBUFFERED=1 PYTHONFAULTHANDLER=1 WANDB_MODE=online
@@ -76,7 +84,10 @@ for split in ("train_real", "val_real"):
         raise SystemExit(f"Full-sequence IK state result missing (needed for noise): {result}")
 print(f"Filtered three-stage XML IK: {root}")
 noise_domains = "real+sim" if os.environ.get("SIM_STATE_NOISE") == "1" else "real"
-print(f"RGB: top/left/right; CaPE: left/right; {noise_domains} joint-state noise: 40 dB")
+noise = ("real joint-state noise: per-sequence/per-joint uncertainty sigma"
+         if os.environ.get("STATE_NOISE_UNCERTAINTY_PATH")
+         else f"{noise_domains} joint-state noise: 40 dB")
+print(f"RGB: top/left/right; CaPE: left/right; {noise}")
 PY
 
 if [[ -n "${SIM_CACHE_ROOT:-}" && "${SKIP_CAMERA_PREPARE:-0}" != 1 ]]; then
@@ -134,7 +145,7 @@ exec "$REPO/.venv/bin/torchrun" --standalone --nproc-per-node 4 train.py \
   --model.cape-reference-frame top_average \
   --cache-root "$DATA_ROOT" --output-dir "$TRAIN_OUTPUT_DIR" \
   --pretrained-ckpt-name "$PRETRAINED_CKPT" \
-  --mixture-preset "$MIXTURE_PRESET" --flow.state-noise-snr 40 \
+  --mixture-preset "$MIXTURE_PRESET" "${NOISE_ARGS[@]}" \
   --batch-size "$BATCH_SIZE" --num-workers 16 --train-steps 100000 \
   --log-every 5 --log-wandb --wandb-project abc-dishrack \
   --val-every 1000 --ckpt-every 30000 "${DATA_ARGS[@]}"

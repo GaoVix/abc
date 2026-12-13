@@ -391,11 +391,14 @@ class EpisodeDataset(Dataset):
         state_noise_snr=None,
         state_noise_sim=False,
         camera_average_path=None,
+        state_noise_uncertainty_path=None,
     ):
         if state_noise_snr is not None and (
             not np.isfinite(state_noise_snr) or state_noise_snr < 0
         ):
             raise ValueError("state_noise_snr must be finite and non-negative, or None")
+        if state_noise_uncertainty_path is not None and (state_noise_snr is not None or state_noise_sim):
+            raise ValueError("uncertainty noise is real-only and excludes SNR noise")
         self.episodes = scan_episodes(data_dir, default_task_name, model_config)
         if not self.episodes:
             raise ValueError(f"no episodes found in {data_dir}")
@@ -441,7 +444,21 @@ class EpisodeDataset(Dataset):
         self.cum = np.cumsum([usable for _, _, usable, _, _, _ in self.episodes])
         noisy_splits = ("train_real", "train_sim") if state_noise_sim else ("train_real",)
         split = Path(data_dir).name
-        if self.train and state_noise_snr is not None and split in noisy_splits:
+        if self.train and state_noise_uncertainty_path is not None and split == "train_real":
+            from abc_minimal.joint_uncertainty import sequence_uncertainty_stds
+
+            if model_config.state_dim != 14:
+                raise ValueError("joint uncertainty noise requires the 14D bimanual state layout")
+            self.state_noise_std, sequence_count = sequence_uncertainty_stds(
+                self.episodes, state_noise_uncertainty_path
+            )
+            print(
+                f"[state noise] train_real: uncertainty sigma ready for {sequence_count} "
+                f"source sequences / {len(self.episodes)} segments; "
+                "median_std_deg -> radians directly; 12 input joints only; "
+                f"CSV={state_noise_uncertainty_path}", flush=True,
+            )
+        elif self.train and state_noise_snr is not None and split in noisy_splits:
             if model_config.state_dim != 14:
                 raise ValueError("joint state noise requires the 14D bimanual state layout")
             print(
@@ -659,6 +676,7 @@ def build_train_loader(config, components, norm_stats, data_scope, resume_step,
                        norm_preset=norm_preset,
                        state_noise_snr=config.flow.state_noise_snr,
                        state_noise_sim=getattr(config.flow, "state_noise_sim", False),
+                       state_noise_uncertainty_path=config.flow.state_noise_uncertainty_path,
                        camera_average_path=Path(config.cache_root) / "camera_average.json")
         for c in components
     ]
