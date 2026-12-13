@@ -512,6 +512,9 @@ def run_eval(config: SimEvalConfig) -> dict[str, Any]:
     config_errors = (
         model_errors + validate_rtc_config(config) + validate_batched_config(config)
     )
+    from abc_minimal.robotdlss import validate_robotdlss_config
+
+    config_errors += validate_robotdlss_config(config, tuple(model_config.camera_keys))
     if config.deterministic_inference:
         if config.fast_inference:
             config_errors.append("--deterministic-inference requires --no-fast-inference")
@@ -578,6 +581,11 @@ def run_eval(config: SimEvalConfig) -> dict[str, Any]:
             "XML physical joint limits and actuator force limits retained",
             flush=True,
         )
+    if config.robotdlss.enabled:
+        from abc_minimal.robotdlss import RobotDLSSEnv
+
+        env = RobotDLSSEnv(env, config.robotdlss, max_frames=config.num_chunks,
+                          output_dir=out_dir / "robotdlss", device=str(device))
     if config.compensate_arm_bases:
         env = BaseCompensatedEnv(
             env, out_dir, ik_backend=config.base_compensation_ik,

@@ -1,0 +1,2 @@
+# The online adapter uses this release's official reference-stream callbacks.
+robotdlss @ git+https://github.com/allenai/RobotDLSS.git@8e80aa7b274fc07bb08ead32be4ed2147eef3327

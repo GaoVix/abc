@@ -295,6 +295,21 @@ class VLAModelConfig:
 
 
 @dataclass
+class RobotDLSSConfig:
+    """Optional causal sim-to-real observation rendering, using the official reference stream."""
+    enabled: bool = False
+    references: str = "assets/robotdlss/dishrack"
+    model: str = "allenai/RobotDLSS"
+    model_revision: str = "221554f2e46e4896d3dfb2d02c756de5589b7c1c"
+    flux: str = "black-forest-labs/FLUX.2-klein-4B"
+    flux_revision: str = "e7b7dc27f91deacad38e78976d1f2b499d76a294"
+    device: str | None = None  # Defaults to the eval CUDA device; may use another GPU.
+    short_side: int = 512
+    max_refs: int = 8
+    save_frames: bool = False  # Full-resolution PNGs at policy observation times, before policy resize.
+
+
+@dataclass
 class SimEvalConfig:
     """MuJoCo-Warp sim evaluation, defaulting to the put-bottles task."""
     checkpoint: str
@@ -340,6 +355,7 @@ class SimEvalConfig:
     # None resolves to "sim " + the task's prompt from the abc_sim spec.
     prompt: str | None = None
 
+    robotdlss: RobotDLSSConfig = field(default_factory=RobotDLSSConfig)
     clip: ClipConfig = field(default_factory=ClipConfig)
     model: DiTConfig = field(default_factory=DiTConfig)
     vla_model: VLAModelConfig = field(default_factory=VLAModelConfig)

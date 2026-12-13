@@ -1,0 +1,52 @@
+{
+  "refs": [
+    {
+      "file": "real_top.png",
+      "kind": "overview",
+      "note": "Real camera reference; not assumed pixel-aligned with simulated cameras."
+    },
+    {
+      "file": "real_left.png",
+      "kind": "overview",
+      "note": "Real camera reference; not assumed pixel-aligned with simulated cameras."
+    },
+    {
+      "file": "real_right.png",
+      "kind": "overview",
+      "note": "Real camera reference; not assumed pixel-aligned with simulated cameras."
+    },
+    {
+      "file": "blue_plate.png",
+      "kind": "crop",
+      "mask": "blue_plate_mask.png",
+      "iid": 11,
+      "note": "The same real blue ceramic appearance is assigned to each of the three simulated plates."
+    },
+    {
+      "file": "blue_plate.png",
+      "kind": "crop",
+      "mask": "blue_plate_mask.png",
+      "iid": 12,
+      "note": "The same real blue ceramic appearance is assigned to each of the three simulated plates."
+    },
+    {
+      "file": "blue_plate.png",
+      "kind": "crop",
+      "mask": "blue_plate_mask.png",
+      "iid": 13,
+      "note": "The same real blue ceramic appearance is assigned to each of the three simulated plates."
+    },
+    {
+      "file": "robot_gripper.png",
+      "kind": "crop",
+      "mask": "robot_gripper_mask.png",
+      "iid": 1
+    },
+    {
+      "file": "dishrack.png",
+      "kind": "crop",
+      "mask": "dishrack_mask.png",
+      "iid": 10
+    }
+  ]
+}

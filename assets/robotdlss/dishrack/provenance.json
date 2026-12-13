@@ -1,0 +1,11 @@
+{
+  "source": "ABC-130k",
+  "task": "load_the_plates_into_the_dish_rack",
+  "episode": "episode_008406a9-2eaa-4f52-96f2-b5d10ae81a40",
+  "cameras": [
+    "top",
+    "left",
+    "right"
+  ],
+  "description": "Same real overview/crop/mask references as the RobotDLSS three-camera temporal video demo; not pixel-aligned to simulation."
+}
