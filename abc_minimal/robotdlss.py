@@ -10,12 +10,14 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import math
 import multiprocessing
 import queue
 import re
 import threading
 import traceback
 from pathlib import Path
+from dataclasses import replace
 
 import numpy as np
 from PIL import Image
@@ -378,6 +380,40 @@ class _RemoteSession:
             self.process.request("end")
 
 
+def pad_view_preserving_fov(view, short_side):
+    """Pad to the official bucket's exact aspect ratio; keep every native pixel.
+
+    The public packer otherwise center-crops 1024x768 to its 688x512 bucket.
+    Symmetric padding preserves the pinhole centre and focal length. The
+    returned Pillow box removes only that padding during the final resize.
+    """
+    height, width = view.rgb.shape[1:3]
+    long_side = int(round(short_side * max(width, height) / min(width, height) / 16)) * 16
+    bh, bw = (short_side, long_side) if width >= height else (long_side, short_side)
+    gcd = math.gcd(bh, bw)
+    rh, rw = bh // gcd, bw // gcd
+    scale = max(math.ceil(height / rh), math.ceil(width / rw))
+    for candidate in (scale, scale + 1):
+        if (candidate * rh - height) % 2 == 0 and (candidate * rw - width) % 2 == 0:
+            scale = candidate
+            break
+    else:
+        raise ValueError("Render dimensions cannot be symmetrically padded to the official image bucket")
+    ph, pw = scale * rh, scale * rw
+    top, left = (ph - height) // 2, (pw - width) // 2
+    spatial = ((0, 0), (top, top), (left, left))
+    padded = replace(view,
+        rgb=np.pad(view.rgb, (*spatial, (0, 0)), mode="edge"),
+        depth=None if view.depth is None else np.pad(view.depth, spatial, constant_values=0),
+        ids=None if view.ids is None else np.pad(view.ids, spatial, constant_values=255),
+        normal=None if view.normal is None else np.pad(view.normal, (*spatial, (0, 0)), constant_values=0))
+    sx, sy = bw / pw, bh / ph
+    box = (left * sx, top * sy, (left + width) * sx, (top + height) * sy)
+    geometry = dict(native_hw=[height, width], padded_hw=[ph, pw], bucket_hw=[bh, bw],
+                    padding_ltrb=[left, top, left, top], pillow_box=list(box))
+    return padded, geometry
+
+
 class RobotDLSSEnv:
     """Replace only policy RGB; state, prompt, physics and RTC stay with ABC."""
 
@@ -397,6 +433,8 @@ class RobotDLSSEnv:
         self._episode = -1
         self._last_stamp = self._last_frames = self._last_info = None
         self._origin = 0.0
+        self._pending_seed = None
+        self._env.policy_image_transform = self._convert_images
         print("[robotdlss] official reference; temporal + memory; reset only between episodes", flush=True)
 
     def __getattr__(self, name):
@@ -418,8 +456,12 @@ class RobotDLSSEnv:
     def reset(self, seed: int, options: dict | None = None):
         self._end_episode()
         self._last_stamp = self._last_frames = self._last_info = None
-        obs = self._env.reset(seed=seed, options=options)
         self._episode += 1
+        self._pending_seed = seed
+        return self._env.reset(seed=seed, options=options)
+
+    def _begin_episode(self):
+        # SimTaskEnv calls the transform after native reset/get_obs, before PIL.
         native = self._env.env
         self._origin = float(native.data.time)
         self._lookup, mapping = instance_lookup(native.model)
@@ -430,26 +472,26 @@ class RobotDLSSEnv:
         self._scene_option = mujoco.MjvOption()
         self._scene_option.sitegroup[:] = False
         self._session = _RemoteSession(self._process)
-        self._episode_dir = self.output_dir / f"episode_{self._episode:03d}_seed{seed}"
+        self._episode_dir = self.output_dir / f"episode_{self._episode:03d}_seed{self._pending_seed}"
         self._episode_dir.mkdir(parents=True, exist_ok=True)
         (self._episode_dir / "instances.json").write_text(json.dumps(mapping, indent=2))
         self._log = (self._episode_dir / "memory.jsonl").open("w")
-        return self._convert(obs)
 
     def obs(self):
-        return self._convert(self._env.obs())
+        return self._env.obs()
 
     obs_vanilla_state = obs
 
-    def _views(self):
+    def _views(self, images):
         import mujoco
         from robotdlss import View
 
         native = self._env.env
         model, data = native.model, native.data
         views = []
+        self._image_geometry = {}
         for name in CAMERAS:
-            rgb = np.ascontiguousarray(self._env.raw_camera_images[name].transpose(1, 2, 0))
+            rgb = np.ascontiguousarray(images[name].transpose(1, 2, 0))
             self._gbuffer.enable_depth_rendering()
             self._gbuffer.update_scene(data, camera=name, scene_option=self._scene_option)
             depth = self._gbuffer.render().copy()
@@ -468,16 +510,23 @@ class RobotDLSSEnv:
             pose[:3, :3] = data.cam_xmat[camera].reshape(3, 3)
             pose[:3, 3] = data.cam_xpos[camera]
             focal = 0.5 * rgb.shape[0] / np.tan(0.5 * np.deg2rad(model.cam_fovy[camera]))
-            views.append(View(rgb[None], depth=depth[None], ids=ids[None], focal=float(focal),
-                              cam_to_world=pose, static=name == "top", name=name))
+            view = View(rgb[None], depth=depth[None], ids=ids[None], focal=float(focal),
+                        cam_to_world=pose, static=name == "top", name=name)
+            padded, geometry = pad_view_preserving_fov(view, self.config.short_side)
+            views.append(padded)
+            self._image_geometry[name] = geometry
         return views
 
-    def _convert(self, obs):
+    def _convert_images(self, images):
+        if self._session is None:
+            self._begin_episode()
         stamp = float(self._env.env.data.time) - self._origin
         if stamp != self._last_stamp:
-            frames, info = self._session.render(self._views(), stamp)
+            frames, info = self._session.render(self._views(images), stamp)
             self._last_stamp, self._last_frames, self._last_info = stamp, frames, info
             serial = {**info, "intrinsics": {n: k.tolist() for n, k in info["intrinsics"].items()}}
+            serial["image_geometry"] = self._image_geometry
+            serial["policy_resize_wh"] = [self._env.width, self._env.height]
             self._log.write(json.dumps(serial) + "\n")
             self._log.flush()
             if self.config.save_frames:
@@ -489,27 +538,14 @@ class RobotDLSSEnv:
                 print(f"[robotdlss] frame={info['frame']} t={stamp:.3f} "
                       f"previous={info['previous_time_s']} contexts={info['generator_context']} "
                       f"banks={info['banks']}", flush=True)
-        result = dict(obs)
-        result["images"] = {}
-        if "camera_intrinsics" in obs:
-            result["camera_intrinsics"] = {}
-        for name in self._env.camera_keys:
-            image = self._last_frames[name]
-            result["images"][name] = np.asarray(Image.fromarray(image).resize(
-                (self._env.width, self._env.height))).transpose(2, 0, 1).copy()
-            if "camera_intrinsics" in obs:
-                # Official packing can center-crop to a multiple-of-16 bucket.
-                # CaPE must describe that actual image, then the policy resize.
-                k = self._last_info["intrinsics"][name].copy()
-                # RobotDLSS uses integer pixel centres; ABC/CaPE's ray grid
-                # uses pixel-edge coordinates (u + 0.5, v + 0.5).
-                k[:2, 2] += 0.5
-                k[0] *= self._env.width / image.shape[1]
-                k[1] *= self._env.height / image.shape[0]
-                result["camera_intrinsics"][name] = k
-        return result
+        frames = {n: self._last_frames[n].transpose(2, 0, 1) for n in self._env.camera_keys}
+        boxes = {n: tuple(self._image_geometry[n]["pillow_box"]) for n in self._env.camera_keys}
+        # SimTaskEnv performs the single, original Pillow resize next and builds
+        # state/prompt/CaPE exactly as before. No observation metadata is edited.
+        return frames, boxes
 
     def close(self):
+        self._env.policy_image_transform = None
         try:
             self._end_episode()
         finally:

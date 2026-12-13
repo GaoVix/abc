@@ -59,6 +59,9 @@ class SimTaskEnv:
         self.camera_keys = tuple(camera_keys)
         self.camera_geometry = camera_geometry
         self.raw_camera_images: dict[str, np.ndarray] = {}
+        # Optional (raw CHW images -> converted CHW images, Pillow source boxes).
+        # Runs only for policy observations, before their sole Pillow resize.
+        self.policy_image_transform = None
         self.prompt = prompt
         self.randomization: Any = None
         if self.spec.evaluator_name is None:
@@ -130,7 +133,7 @@ class SimTaskEnv:
         # for the prompt-varying tasks (put_relative, count_into_opaque_box).
         result = {
             "state": np.asarray(obs["state"], dtype=np.float32),
-            "images": self._camera_images(obs["images"]),
+            "images": self._camera_images(obs["images"], for_policy=True),
             "prompt": obs["prompt"],
         }
         if self.camera_geometry:
@@ -141,7 +144,7 @@ class SimTaskEnv:
                                                  self.height, self.width))
         return result
 
-    def _camera_images(self, images: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    def _camera_images(self, images: dict[str, np.ndarray], *, for_policy: bool = False) -> dict[str, np.ndarray]:
         missing = [name for name in self.camera_keys if name not in images]
         if missing:
             raise ValueError(
@@ -150,11 +153,15 @@ class SimTaskEnv:
             )
         # Retain only the latest render for debug video, before Pillow resize.
         self.raw_camera_images = {name: images[name] for name in self.camera_keys}
+        policy_images, boxes = self.raw_camera_images, {}
+        if for_policy and self.policy_image_transform is not None:
+            policy_images, boxes = self.policy_image_transform(self.raw_camera_images)
         resized_images = {}
 
-        for name, image in self.raw_camera_images.items():
+        for name, image in policy_images.items():
             resized = Image.fromarray(image.transpose(1, 2, 0)).resize(
                 (self.width, self.height),
+                box=boxes.get(name),
             )
             resized_images[name] = np.asarray(resized).transpose(2, 0, 1).copy()
         return resized_images

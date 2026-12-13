@@ -75,11 +75,38 @@ All three raw MJWarp cameras are supplied jointly, with MuJoCo depth,
 segmentation, focal lengths and current OpenGL camera poses from exactly the
 same live state. The top camera fixes the episode coordinate frame; left/right
 poses update each observation. Official reference mode, temporal and memory
-are always enabled, at short side 512 by default. The official center crop to
-its multiple-of-16 image bucket is reflected in the CaPE intrinsics, including
-the integer-centre to pixel-edge coordinate conversion, before
-ABC's usual Pillow resize and policy normalization. State, prompt and camera
-poses keep their existing ABC semantics.
+are always enabled, at short side 512 by default.
+
+The image transform is called **inside SimTaskEnv immediately before its only
+policy Pillow resize**. It receives the original CHW 1024x768 RGB, never an
+already-resized 224x168 image. There is no discarded preliminary policy resize.
+The rest of the original observation builder produces state, prompt, camera
+intrinsics, camera poses and arm-base transforms unchanged. Policy image
+normalization, model, noise sampling, action decoding, physics, reward and RTC
+rollout code are unchanged.
+
+The official packer rounds its output to 688x512, whose aspect ratio differs
+slightly from 1024x768. To retain the complete original field of view without
+changing policy CaPE intrinsics, input RGB/depth/ids are symmetrically padded
+by four columns on each side (1032x768). RGB uses edge padding; depth is invalid
+and ids unknown in the padding. The official model's output stays unmodified.
+The original Pillow resize uses a fractional source box to exclude exactly
+these added margins, yielding the usual 224x168 image. Its default resampling
+filter is unchanged. There is no extra RGB interpolation step before that
+Pillow resize beyond the official model's own input packing.
+
+The active path is:
+
+```text
+raw ABC cameras 1024x768
+  -> symmetric padding to preserve the full camera field of view
+  -> unmodified official RobotDLSS reference stream, temporal + memory
+  -> original Pillow resize to 224x168 (exclude padding with source box)
+  -> original policy normalization and inference
+```
+
+The intrinsics in memory.jsonl describe the **renderer** input/output grid;
+they are never substituted for the policy's original camera_intrinsics.
 
 Bundled reference photos/masks are the same eight reference entries used for
 the preceding dishrack video demo. They are appearance references, not aligned
@@ -92,7 +119,7 @@ Every output directory contains `robotdlss/inference.json` (settings and officia
 source hashes), then an episode directory with `instances.json` and
 `memory.jsonl`. In frame 1's log, `context_roles` includes `prev`,
 `cached_anchor=true`, and `memory_supplied=true`; its bank includes time 0.
-`--robotdlss.save-frames` saves unresized uint8 PNGs at these observation times.
+`--robotdlss.save-frames` saves the unmodified official canvas PNGs (including padding) at these observation times.
 The existing `--save-video` still records the original simulator debug video.
 
 This is a synchronous quality-first observation path. The earlier offline demo
@@ -101,19 +128,25 @@ not real-time policy throughput. No success-rate improvement is assumed.
 
 ## Validation
 
-Seven CPU regression tests cover actual official stream execution with a tiny
+Nine CPU regression tests cover actual official stream execution with a tiny
 test model, second-frame context, episode isolation, worker failures, timestamp
-limits, nested asset body IDs, image routing and CaPE intrinsics. Run with
+limits, nested asset body IDs, pre-resize image routing, disabled-path pixel identity, padding/FOV and unchanged CaPE intrinsics. Run with
 `python -m unittest discover -s tests -p test_robotdlss_inference.py -v` after
 installing the optional requirements.
 
 Actual official GPU weights produced pixel-identical online and public offline
 outputs for three frames of all three cameras at short side 512 (maximum uint8
 difference zero). A real ABC/MJWarp two-episode smoke used the existing RTC loop,
-three observations and 45 actions per episode. Both second observations read
-time-zero memory; both new episodes started fresh; parent policy deterministic
-mode stayed enabled. This smoke used a hold-state stub policy, not the remote
-100k checkpoint. Four seed groups/20 commands passed actual Tyro parsing;
+six observations and 90 actions per episode, compared against a conversion-disabled
+baseline. All non-RGB policy observation fields, sampled noise and RTC prefix
+inputs were exactly equal under the hold-state stub policy. Spies verified that
+conversion preceded the sole Pillow resize and left qpos/qvel/ctrl/simulation
+time unchanged. All later observations read the same episode history and both
+new episodes started fresh; parent policy deterministic mode stayed enabled.
+This smoke used a hold-state stub policy, not the remote 100k checkpoint. All 20 effective eval configurations match eval0–3 except the renderer enable
+flag and output directory. Operational differences are serial seed scheduling,
+EGL for auxiliary geometry, and detached output/log handling. Four seed
+groups/20 commands passed actual Tyro parsing;
 detached process/session isolation, serial execution and failure exit-code
 persistence were checked with a CPU stub. A learned-checkpoint evaluation and
 success-rate comparison still require running the launch command on the server.

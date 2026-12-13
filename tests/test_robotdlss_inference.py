@@ -5,13 +5,14 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 import torch
 
 from abc_minimal.config import RobotDLSSConfig, SimEvalConfig
-from abc_minimal.robotdlss import OfficialMemorySession, RobotDLSSEnv, instance_lookup, validate_robotdlss_config
+from abc_minimal.robotdlss import OfficialMemorySession, RobotDLSSEnv, instance_lookup, pad_view_preserving_fov, validate_robotdlss_config
 
 
 class Bank:
@@ -183,39 +184,111 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual([mapping[n] for n in ('plate', 'plate_1', 'plate_2')], [11, 12, 13])
         self.assertEqual([int(lookup[model.geom(n + '_geom').id]) for n in ('left_arm', 'dishrack', 'plate')], [1, 10, 11])
 
-    def test_only_images_and_matching_intrinsics_change_and_duplicate_is_cached(self):
+    def test_raw_transform_precedes_only_pillow_resize_and_preserves_metadata(self):
         from types import SimpleNamespace
+        from abc_minimal.sim_env import SimTaskEnv
+        native = object.__new__(SimTaskEnv)
+        native.width, native.height = 224, 168
+        native.camera_keys = ("top", "left", "right")
+        native.camera_geometry = True
+        native.spec = SimpleNamespace(name="dishrack")
+        native.env = SimpleNamespace(model=None, data=SimpleNamespace(time=2.))
+        raw = {n: np.full((3, 768, 1024), 19, np.uint8) for n in native.camera_keys}
         wrapper = object.__new__(RobotDLSSEnv)
-        wrapper._env = SimpleNamespace(width=8, height=6, camera_keys=("top", "left", "right"),
-                                     env=SimpleNamespace(data=SimpleNamespace(time=2.)))
-        wrapper._origin = 2.
-        wrapper._last_stamp = wrapper._last_frames = wrapper._last_info = None
+        wrapper._env = native
+        wrapper._origin, wrapper._last_stamp = 2., None
+        wrapper._last_frames = wrapper._last_info = None
         wrapper._log = io.StringIO()
         wrapper.config = RobotDLSSConfig(save_frames=False)
-        wrapper._views = lambda: None
-        calls = []
+        events, calls = [], []
+
+        def capture(images):
+            events.append("convert")
+            self.assertIs(images["top"], raw["top"])
+            self.assertEqual(images["top"].shape, (3, 768, 1024))
+            wrapper._image_geometry = {n: dict(pillow_box=[8/3, 0, 688-8/3, 512]) for n in native.camera_keys}
+            return None
 
         def render(_views, stamp):
             calls.append(stamp)
-            frames = {n: np.full((12, 16, 3), 123, np.uint8) for n in wrapper._env.camera_keys}
-            k = np.array([[20, 0, 7.5], [0, 22, 5.5], [0, 0, 1]], np.float32)
+            frames = {n: np.full((512, 688, 3), 123, np.uint8) for n in native.camera_keys}
             return frames, dict(frame=0, previous_time_s=None, generator_context={}, banks={},
-                                intrinsics={n: k for n in frames})
+                                intrinsics={n: np.eye(3) for n in frames})
 
+        original_resize = Image.Image.resize
+        def resize(image, size, *args, **kwargs):
+            events.append("resize")
+            self.assertEqual(image.size, (688, 512))
+            self.assertEqual(size, (224, 168))
+            return original_resize(image, size, *args, **kwargs)
+
+        wrapper._views = capture
         wrapper._session = SimpleNamespace(render=render)
-        obs = dict(state=np.arange(14), prompt="sim task", camera_to_world={"top": np.eye(4)},
-                   camera_intrinsics={n: np.eye(3) for n in wrapper._env.camera_keys},
-                   images={n: np.zeros((3, 6, 8), np.uint8) for n in wrapper._env.camera_keys})
-        a = wrapper._convert(obs)
-        wrapper._convert(obs)
+        native.policy_image_transform = wrapper._convert_images
+        state = np.arange(14, dtype=np.float32)
+        k = {n: np.array([[100, 0, 112], [0, 100, 84], [0, 0, 1]], np.float32) for n in native.camera_keys}
+        poses = {n: np.eye(4) for n in native.camera_keys}
+        geometry = dict(camera_intrinsics=k, camera_to_world=poses, arm_base_to_world={"left_arm": np.eye(4)},
+                        camera_reference_frame="left_arm")
+        with patch("abc_minimal.cape.mujoco_camera_geometry", return_value=geometry), patch.object(Image.Image, "resize", resize):
+            result = native._policy_obs(dict(images=raw, state=state, prompt="sim task"))
+        self.assertEqual(events, ["convert", "resize", "resize", "resize"])
         self.assertEqual(calls, [0.])
-        self.assertIs(a["state"], obs["state"])
-        self.assertIs(a["camera_to_world"], obs["camera_to_world"])
-        self.assertEqual(a["prompt"], obs["prompt"])
-        self.assertEqual(a["images"]["top"].shape, (3, 6, 8))
-        self.assertTrue((a["images"]["top"] == 123).all())
-        self.assertTrue((obs["images"]["top"] == 0).all())
-        np.testing.assert_array_equal(a["camera_intrinsics"]["top"], [[10, 0, 4], [0, 11, 3], [0, 0, 1]])
+        self.assertIs(result["state"], state)
+        for name, value in geometry.items():
+            self.assertIs(result[name], value)  # includes unchanged CaPE intrinsics
+        self.assertEqual(result["prompt"], "sim task")
+        self.assertEqual(result["images"]["top"].shape, (3, 168, 224))
+        self.assertTrue((result["images"]["top"] == 123).all())
+        # Same timestamp: output is reused without another official inference.
+        wrapper._convert_images(raw)
+        self.assertEqual(calls, [0.])
+        self.assertTrue((raw["top"] == 19).all())
+
+    def test_disabled_resize_is_pixel_identical_and_debug_does_not_advance_memory(self):
+        from types import SimpleNamespace
+        from abc_minimal.sim_env import SimTaskEnv
+        env = object.__new__(SimTaskEnv)
+        env.width, env.height = 224, 168
+        env.camera_keys = ("top", "left", "right")
+        env.spec = SimpleNamespace(name="dishrack")
+        env.policy_image_transform = None
+        rng = np.random.default_rng(4)
+        raw = {n: rng.integers(0, 256, (3, 768, 1024), dtype=np.uint8) for n in env.camera_keys}
+        result = env._camera_images(raw, for_policy=True)
+        for n, image in raw.items():
+            expected = np.asarray(Image.fromarray(image.transpose(1, 2, 0)).resize((224, 168))).transpose(2, 0, 1)
+            np.testing.assert_array_equal(result[n], expected)
+        env.policy_image_transform = lambda _: self.fail("Debug rendering must not advance RobotDLSS memory")
+        env._camera_images(raw)  # debug path
+
+    def test_padding_preserves_native_pixels_and_original_cape_intrinsics(self):
+        from robotdlss import View
+        from robotdlss._core import batching as R
+        raw = np.random.default_rng(0).integers(0, 256, (1, 768, 1024, 3), dtype=np.uint8)
+        view = View(raw, depth=np.ones((1, 768, 1024), np.float32),
+                    ids=np.ones((1, 768, 1024), np.uint8), focal=700., cam_to_world=np.eye(4), name="top", static=True)
+        for short in (256, 384, 512):
+            padded, g = pad_view_preserving_fov(view, short)
+            left, top, right, bottom = g["padding_ltrb"]
+            ph, pw = g["padded_hw"]
+            np.testing.assert_array_equal(padded.rgb[:, top:top+768, left:left+1024], raw)
+            self.assertEqual((ph / pw), (g["bucket_hw"][0] / g["bucket_hw"][1]))
+            self.assertIs(padded.cam_to_world, view.cam_to_world)
+            self.assertEqual(padded.focal, 700.)
+            window = R.center_window((ph, pw), g["bucket_hw"])
+            self.assertEqual((window.x0, window.y0, window.w, window.h), (0., 0., 1., 1.))
+            k, _ = R.view_camera(window, (ph, pw), g["bucket_hw"], 700., np.zeros(3), np.eye(3))
+            k[:2, 2] += .5  # official integer centers -> CaPE pixel edges
+            x0, y0, x1, y1 = g["pillow_box"]
+            k[0, 2] -= x0
+            k[1, 2] -= y0
+            k[0] *= 224 / (x1-x0)
+            k[1] *= 168 / (y1-y0)
+            np.testing.assert_allclose(k, [[700*224/1024, 0, 112], [0, 700*168/768, 84], [0, 0, 1]], atol=2e-5)
+            if short == 512:
+                self.assertEqual(g["padding_ltrb"], [4, 0, 4, 0])
+                self.assertEqual(g["padded_hw"], [768, 1032])
 
     def test_disabled_default_and_rejects_shared_episode_memory(self):
         config = SimEvalConfig(checkpoint="unused")
