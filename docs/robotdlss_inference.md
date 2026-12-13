@@ -36,6 +36,13 @@ After pulling the CaPE branch and installing the optional dependencies once in
 the shared environment, the four commands above start the full evaluations.
 Do not use GPU IDs 1/2/3 on these single-visible-GPU nodes.
 
+EGL system libraries are local to each container, even when `.venv` is shared.
+The preflight checks that the EGL loader can be found and loaded, and prints
+each dependency import before starting it. On Ubuntu, a missing loader is fixed
+in the evaluation container with `apt-get install --no-install-recommends libegl1
+libegl-mesa0`. This loader check does not create a GL context or prove rendering
+works; it catches the missing-library failure before evaluation is submitted.
+
 ## Shared official model weights
 
 All four evals launchers use **/data/abc_robotdlss_models** on the shared mount:

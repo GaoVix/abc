@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import ctypes.util
 import importlib
 import importlib.metadata
 import inspect
@@ -26,7 +28,23 @@ DEPENDENCIES = (
 )
 
 
+def egl_loader_error() -> str | None:
+    """Check the node-local loader without creating a GL/CUDA context."""
+    try:
+        library = ctypes.util.find_library("EGL")
+        if library:
+            ctypes.CDLL(library)
+            return None
+        detail = "libEGL was not found"
+    except OSError as exc:
+        detail = str(exc)
+    return (f"EGL loader unavailable on this node: {detail}. On Ubuntu install "
+            "libegl1 libegl-mesa0 in each evaluation container; the shared Python "
+            ".venv does not provide these system libraries.")
+
+
 def check(checkpoint: Path, gpu_id: int) -> list[str]:
+    print("[env] Checking checkpoint and bundled references...", flush=True)
     errors = []
     if sys.version_info < (3, 11):
         errors.append("Use the existing ABC environment with Python >= 3.11")
@@ -44,6 +62,10 @@ def check(checkpoint: Path, gpu_id: int) -> list[str]:
                         errors.append(f"Reference missing/empty: {path}")
     except (OSError, ValueError, KeyError) as exc:
         errors.append(f"Bundled references unavailable; update the CaPE branch: {exc}")
+    print("[env] Checking this container's EGL loader...", flush=True)
+    egl_error = egl_loader_error()
+    if egl_error:
+        return [*errors, egl_error]
     try:
         from packaging.version import Version
     except ImportError:
@@ -51,6 +73,7 @@ def check(checkpoint: Path, gpu_id: int) -> list[str]:
         return errors
     modules = {}
     for module, distribution, minimum, maximum in DEPENDENCIES:
+        print(f"[env] Importing {module}...", flush=True)
         try:
             modules[module] = importlib.import_module(module)
             # Also accept a source checkout exposed through PYTHONPATH, and
@@ -66,6 +89,7 @@ def check(checkpoint: Path, gpu_id: int) -> list[str]:
             errors.append(f"Cannot use {module}: {type(exc).__name__}: {exc}")
     torch = modules.get("torch")
     if torch is not None:
+        print(f"[env] Checking CUDA GPU {gpu_id}...", flush=True)
         try:
             if not torch.cuda.is_available() or not 0 <= gpu_id < torch.cuda.device_count():
                 errors.append(f"CUDA GPU {gpu_id} is unavailable in this node's ABC Python")
@@ -75,6 +99,7 @@ def check(checkpoint: Path, gpu_id: int) -> list[str]:
         except Exception as exc:
             errors.append(f"CUDA initialization failed: {exc}")
     if "robotdlss" in modules:
+        print("[env] Checking the official RobotDLSS streaming entrypoint...", flush=True)
         try:
             from robotdlss._core.stream_memory import stream
             if "frame_at" not in inspect.signature(stream).parameters:

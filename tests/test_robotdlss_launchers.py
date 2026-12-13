@@ -121,7 +121,8 @@ if args[0].endswith("prepare_robotdlss_models.py"):
         spec = importlib.util.spec_from_file_location("abc_eval_env_check", ROOT / "scripts/check_robotdlss_eval_env.py")
         checker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(checker)
-        with patch.object(checker.importlib, "import_module", side_effect=ImportError("missing package")):
+        with patch.object(checker, "egl_loader_error", return_value=None), \
+             patch.object(checker.importlib, "import_module", side_effect=ImportError("missing package")):
             errors = checker.check(self.root / "missing.pt", 0)
         self.assertTrue(any("Checkpoint missing" in s for s in errors))
         self.assertTrue(any("Cannot use robotdlss" in s for s in errors))
