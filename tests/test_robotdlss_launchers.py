@@ -1,0 +1,107 @@
+"""Single-card node launchers must preserve full horizons and use local GPU 0."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import tyro
+
+from abc_minimal.config import SimEvalConfig
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SingleNodeLauncherTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="abc-single-node-")
+        self.root = Path(self.temp.name)
+        for name in ("eval_robotdlss.sh", *(f"evals{i}.sh" for i in range(4))):
+            shutil.copy2(ROOT / name, self.root / name)
+        self.checkpoint = self.root / "checkpoint.pt"
+        self.checkpoint.write_text("stub")
+        self.receipt = self.root / "commands.jsonl"
+        self.python = self.root / "python"
+        self.python.write_text(f"#!{sys.executable}\n" + '''import json,os,sys
+with open(os.environ["RECEIPT"], "a") as f:
+    f.write(json.dumps(dict(args=sys.argv[1:],gpu=os.environ["GPU_ID"]))+"\\n")
+if sys.argv[1].endswith("check_robotdlss_eval_env.py"):
+    sys.exit(int(os.environ.get("PREFLIGHT_EXIT", "0")))
+''')
+        self.python.chmod(0o755)
+        # Inherited settings from earlier multi-GPU/short tests must not leak.
+        self.env = dict(os.environ, CHECKPOINT=str(self.checkpoint), ABC_PYTHON=str(self.python),
+                        ROBOTDLSS_OUTPUT_BASE=str(self.root / "output"), RECEIPT=str(self.receipt),
+                        GPU_ID="3", NUM_WORLDS="1", NUM_CHUNKS="3", ROBOTDLSS_FOREGROUND="1")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_all_four_groups_use_gpu_zero_and_original_full_inference(self):
+        for group in range(4):
+            subprocess.run(["bash", f"evals{group}.sh"], cwd=self.root, env=self.env,
+                           check=True, capture_output=True, text=True)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            codes = list((self.root / "output").rglob("exit_code"))
+            if len(codes) == 20:
+                break
+            time.sleep(.05)
+        self.assertEqual(len(codes), 20)
+        self.assertTrue(all(p.read_text().strip() == "0" for p in codes))
+        rows = [json.loads(s) for s in self.receipt.read_text().splitlines()]
+        checks = [r for r in rows if r["args"][0].endswith("check_robotdlss_eval_env.py")]
+        evals = [r for r in rows if r["args"][0] == "eval_policy.py"]
+        self.assertEqual(len(checks), 4)
+        self.assertEqual(len(evals), 20)
+        for row in checks:
+            self.assertEqual(row["args"][-2:], ["--gpu-id", "0"])
+        actual_seeds = {i: [] for i in range(4)}
+        for row in evals:
+            config = tyro.cli(SimEvalConfig, args=row["args"][1:], console_outputs=False)
+            self.assertEqual(config.gpu_id, 0)
+            self.assertEqual(row["gpu"], "0")
+            self.assertEqual((config.num_worlds, config.num_chunks), (100, 236))
+            self.assertEqual(config.checkpoint, str(self.checkpoint))
+            self.assertEqual((config.execute_chunk_dim, config.diffusion_steps), (15, 10))
+            self.assertTrue(config.deterministic_inference)
+            self.assertFalse(config.fast_inference)
+            self.assertTrue(config.rtc and config.model.use_cape and config.robotdlss.enabled)
+            self.assertEqual((config.rtc_prefix_length, config.rtc_inference_lead_steps), (4, 4))
+            self.assertEqual(config.robotdlss.short_side, 512)
+            group = int(re.search(r"eval_robotdlss_group([0-3])_", config.output_dir)[1])
+            actual_seeds[group].append(config.policy_seed)
+        for group in range(4):
+            source = (ROOT / f"eval{group}.sh").read_text()
+            expected = [int(x) for x in re.search(r"seeds=\((.*?)\)", source, re.S)[1].split()]
+            self.assertEqual(actual_seeds[group], expected)
+
+    def test_preflight_failure_stops_before_eval_submission(self):
+        result = subprocess.run(["bash", "evals0.sh"], cwd=self.root,
+                                env=dict(self.env, PREFLIGHT_EXIT="7"), capture_output=True)
+        self.assertEqual(result.returncode, 7)
+        rows = [json.loads(s) for s in self.receipt.read_text().splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["args"][0].endswith("check_robotdlss_eval_env.py"))
+        self.assertFalse((self.root / "output").exists())
+
+    def test_checker_reports_missing_environment_and_checkpoint_without_loading_weights(self):
+        spec = importlib.util.spec_from_file_location("abc_eval_env_check", ROOT / "scripts/check_robotdlss_eval_env.py")
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        with patch.object(checker.importlib, "import_module", side_effect=ImportError("missing package")):
+            errors = checker.check(self.root / "missing.pt", 0)
+        self.assertTrue(any("Checkpoint missing" in s for s in errors))
+        self.assertTrue(any("Cannot use robotdlss" in s for s in errors))
+        self.assertTrue(any("requirements-robotdlss.txt" in s for s in errors))
+
+
+if __name__ == "__main__":
+    unittest.main()

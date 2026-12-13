@@ -5,6 +5,37 @@ group and the same checkpoint, physics, CaPE, RTC, horizon and policy settings.
 Each group runs its five seeds serially to avoid loading five renderers on the
 same GPU. The original launchers and disabled-by-default eval behavior are unchanged.
 
+For **four separate single-GPU H100 nodes**, use the dedicated launchers:
+
+| Node | Command | Local GPU | Seed group |
+| --- | --- | --- | --- |
+| First node | `bash evals0.sh` | 0 | eval0 |
+| Second node | `bash evals1.sh` | 0 | eval1 |
+| Third node | `bash evals2.sh` | 0 | eval2 |
+| Fourth node | `bash evals3.sh` | 0 | eval3 |
+
+Each launcher fixes GPU_ID=0, 100 worlds/seed, 236 chunks/world and detached
+execution even if a prior shell exported short-test or multi-GPU settings.
+Each node runs its original five seeds serially. RGB conversion, Pillow order,
+original policy settings and per-episode memory are unchanged. Outputs default
+to `/data/abc_robotdlss_eval`; ROBOTDLSS_OUTPUT_BASE may select another log root.
+
+The four nodes share the repository/storage and its working ABC `.venv`. Install
+the optional dependencies below ONCE in that shared environment, not once per
+node. Each node still needs a compatible Python/CUDA runtime and read access to
+the same checkpoint at the original default path.
+CHECKPOINT may select that checkpoint's actual path on a node. Before submitting
+any evaluation, `scripts/check_robotdlss_eval_env.py` checks dependency imports/
+versions, CUDA GPU 0, nonempty checkpoint and bundled reference files. It exits
+with visible errors and an install command if requirements are missing. It does
+not install packages, download models or claim the node's entire runtime has
+been validated. Official weights download on first use unless cached, so the
+node needs Hugging Face access or existing local model snapshots.
+
+After pulling the CaPE branch and installing the optional dependencies once in
+the shared environment, the four commands above start the full evaluations.
+Do not use GPU IDs 1/2/3 on these single-visible-GPU nodes.
+
 Install once in the existing ABC environment:
 
 ```bash
