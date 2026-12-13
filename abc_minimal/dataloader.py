@@ -392,6 +392,7 @@ class EpisodeDataset(Dataset):
         state_noise_sim=False,
         camera_average_path=None,
         state_noise_uncertainty_path=None,
+        state_noise_uncertainty_scale=1.0,
     ):
         if state_noise_snr is not None and (
             not np.isfinite(state_noise_snr) or state_noise_snr < 0
@@ -399,6 +400,10 @@ class EpisodeDataset(Dataset):
             raise ValueError("state_noise_snr must be finite and non-negative, or None")
         if state_noise_uncertainty_path is not None and (state_noise_snr is not None or state_noise_sim):
             raise ValueError("uncertainty noise is real-only and excludes SNR noise")
+        if not np.isfinite(state_noise_uncertainty_scale) or state_noise_uncertainty_scale < 0:
+            raise ValueError("state_noise_uncertainty_scale must be finite and non-negative")
+        if state_noise_uncertainty_path is None and state_noise_uncertainty_scale != 1.0:
+            raise ValueError("state_noise_uncertainty_scale requires state_noise_uncertainty_path")
         self.episodes = scan_episodes(data_dir, default_task_name, model_config)
         if not self.episodes:
             raise ValueError(f"no episodes found in {data_dir}")
@@ -452,10 +457,12 @@ class EpisodeDataset(Dataset):
             self.state_noise_std, sequence_count = sequence_uncertainty_stds(
                 self.episodes, state_noise_uncertainty_path
             )
+            self.state_noise_std *= state_noise_uncertainty_scale
             print(
                 f"[state noise] train_real: uncertainty sigma ready for {sequence_count} "
                 f"source sequences / {len(self.episodes)} segments; "
-                "median_std_deg -> radians directly; 12 input joints only; "
+                f"median_std_deg -> radians * {state_noise_uncertainty_scale:.15g}; "
+                "12 input joints only; "
                 f"CSV={state_noise_uncertainty_path}", flush=True,
             )
         elif self.train and state_noise_snr is not None and split in noisy_splits:
@@ -677,6 +684,7 @@ def build_train_loader(config, components, norm_stats, data_scope, resume_step,
                        state_noise_snr=config.flow.state_noise_snr,
                        state_noise_sim=getattr(config.flow, "state_noise_sim", False),
                        state_noise_uncertainty_path=config.flow.state_noise_uncertainty_path,
+                       state_noise_uncertainty_scale=config.flow.state_noise_uncertainty_scale,
                        camera_average_path=Path(config.cache_root) / "camera_average.json")
         for c in components
     ]

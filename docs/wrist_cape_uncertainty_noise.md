@@ -12,11 +12,25 @@ Only the real training input noise scale changes:
 
 ```
 old: sigma(sequence, joint) = full_sequence_joint_std * 0.01
-new: sigma(sequence, joint) = median_std_deg(sequence, joint) * pi / 180
+new: sigma(sequence, joint) = scale * median_std_deg(sequence, joint) * pi / 180
 input_joint = clean_retargeted_joint + Normal(0, sigma**2)
 ```
 
-The new scale is taken directly from the user's uncertainty estimate for the
+The launcher now defaults to one global **linear standard-deviation scale**
+`0.20119797245498616`, configurable with `WRIST_UNCERTAINTY_SCALE`.
+All sequence/joint uncertainty ratios are preserved. No power transform,
+per-joint rescaling or mixture with the old 40 dB noise is applied.
+The dataclass/API default stays 1.0 to preserve existing unscaled configurations.
+
+The scale was computed from 1240 train_real source sequences (validation
+excluded), using their actual usable-chunk sampling weights. Complete final
+MAIN IK states and historical state hashes/stds were rechecked for all sources.
+Before normalization, the original 40 dB expected 12-joint RMS is 0.21042145
+degrees and the raw uncertainty RMS is 1.04584280 degrees. Their ratio gives
+the default scale, making the new total RMS **1.00 times the old RMS**.
+This controls augmentation strength; it does not recalibrate the uncertainty.
+
+The relative scale is taken from the user's uncertainty estimate for the
 corresponding source sequence and named joint. There is no extra 0.01 factor,
 variance square root, normalization-space interpretation or new IK computation.
 The uncertainty is applied as an augmentation to the retargeted input joints;
@@ -50,3 +64,6 @@ the reviewed commit. It uses `nohup setsid`, persistent `train.log`, `pid` and
 `exit_code`, and a lock against duplicate uncertainty jobs. Authentication
 should be checked separately in the interactive terminal first. Interrupting
 `tail` or closing the terminal does not share the training session.
+Outputs use the `uncertainty_scaled_bs88` prefix to distinguish the new launch
+from an earlier unscaled run. The resolved scale is printed in the log and
+saved in the checkpoint's `train_config.flow.state_noise_uncertainty_scale`.

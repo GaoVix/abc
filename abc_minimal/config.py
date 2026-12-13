@@ -49,8 +49,10 @@ class FlowConfig:
     state_noise_sim: bool = False
     # Alternative real-only Gaussian sigma: per-sequence, per-joint median
     # standard deviations in degrees from the calibration uncertainty CSV.
-    # Use directly after conversion to radians; mutually exclusive with SNR.
+    # Convert to radians, then apply the optional global sigma multiplier.
+    # Mutually exclusive with SNR noise.
     state_noise_uncertainty_path: str | None = None
+    state_noise_uncertainty_scale: float = 1.0
 
 
 @dataclass
@@ -470,6 +472,11 @@ def validate_train_config(
     if snr is not None and (not math.isfinite(snr) or snr < 0):
         errors.append("flow.state_noise_snr must be finite and non-negative, or None")
     uncertainty = config.flow.state_noise_uncertainty_path
+    uncertainty_scale = config.flow.state_noise_uncertainty_scale
+    if not math.isfinite(uncertainty_scale) or uncertainty_scale < 0:
+        errors.append("flow.state_noise_uncertainty_scale must be finite and non-negative")
+    if uncertainty is None and uncertainty_scale != 1.0:
+        errors.append("flow.state_noise_uncertainty_scale requires state_noise_uncertainty_path")
     if uncertainty is not None:
         if snr is not None or config.flow.state_noise_sim:
             errors.append("uncertainty noise is real-only and excludes SNR noise; "

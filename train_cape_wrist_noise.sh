@@ -14,7 +14,8 @@ MIXTURE_PRESET="${MIXTURE_PRESET:-load_the_plates_into_the_dish_rack}"
 TRAIN_OUTPUT_DIR="${TRAIN_OUTPUT_DIR:-$STORAGE/output/dit_three_stage_filtered_cape_wrists_topavg_noise40_bs${BATCH_SIZE}_$(date +%Y%m%d_%H%M%S)}"
 NOISE_ARGS=(--flow.state-noise-snr 40)
 if [[ -n "${STATE_NOISE_UNCERTAINTY_PATH:-}" ]]; then
-  NOISE_ARGS=(--flow.state-noise-snr None --flow.state-noise-uncertainty-path "$STATE_NOISE_UNCERTAINTY_PATH")
+  NOISE_ARGS=(--flow.state-noise-snr None --flow.state-noise-uncertainty-path "$STATE_NOISE_UNCERTAINTY_PATH"
+              --flow.state-noise-uncertainty-scale "${STATE_NOISE_UNCERTAINTY_SCALE:-1.0}")
   if [[ "${SIM_STATE_NOISE:-0}" == 1 || "${PROBE_BATCH_SIZE:-1}" != 0 ]]; then
     echo 'Uncertainty noise requires SIM_STATE_NOISE=0 and PROBE_BATCH_SIZE=0.' >&2
     exit 2
@@ -84,7 +85,8 @@ for split in ("train_real", "val_real"):
         raise SystemExit(f"Full-sequence IK state result missing (needed for noise): {result}")
 print(f"Filtered three-stage XML IK: {root}")
 noise_domains = "real+sim" if os.environ.get("SIM_STATE_NOISE") == "1" else "real"
-noise = ("real joint-state noise: per-sequence/per-joint uncertainty sigma"
+noise = ("real joint-state noise: per-sequence/per-joint uncertainty sigma * "
+         + os.environ.get("STATE_NOISE_UNCERTAINTY_SCALE", "1.0")
          if os.environ.get("STATE_NOISE_UNCERTAINTY_PATH")
          else f"{noise_domains} joint-state noise: 40 dB")
 print(f"RGB: top/left/right; CaPE: left/right; {noise}")

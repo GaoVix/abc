@@ -85,7 +85,8 @@ class JointUncertaintyTests(unittest.TestCase):
     def test_actual_sample_uses_sigma_once_and_keeps_actions_grippers_geometry_clean(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); self.fixture(root)
-            data = self.dataset(root)
+            scale = 0.20119797245498616
+            data = self.dataset(root, state_noise_uncertainty_scale=scale)
             data.use_cape = True
             data.cape_cameras = ('left', 'right')
             images = {cam: torch.zeros(3, 8, 8) for cam in data.camera_keys}
@@ -95,7 +96,7 @@ class JointUncertaintyTests(unittest.TestCase):
             torch.manual_seed(127)
             generator = torch.Generator().manual_seed(torch.initial_seed() ^ 0x524454)
             expected = np.arange(14, dtype=np.float64)
-            expected[JOINT_COLUMNS] += torch.randn(12, generator=generator).numpy() * np.deg2rad(np.arange(1, 13))
+            expected[JOINT_COLUMNS] += torch.randn(12, generator=generator).numpy() * (np.deg2rad(np.arange(1, 13)) * scale)
             with patch('abc_minimal.dataloader.decode_frame', return_value=images), \
                  patch('abc_minimal.dataloader.episode_plucker', return_value=rays) as geometry, \
                  patch('abc_minimal.dataloader.augment_and_normalize', side_effect=augment):
@@ -106,6 +107,36 @@ class JointUncertaintyTests(unittest.TestCase):
             np.testing.assert_allclose(sample['actions'].numpy(), np.tile(np.arange(14, 28) / (1 + 1e-6), (30, 1)))
             for cam in rays:
                 torch.testing.assert_close(sample['plucker'][cam], rays[cam])
+
+    def test_one_global_scale_preserves_all_uncertainty_ratios(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); self.fixture(root)
+            base = self.dataset(root).state_noise_std
+            for scale in (0., .20119797245498616, .5, 1., 2.):
+                with self.subTest(scale=scale):
+                    scaled = self.dataset(root, state_noise_uncertainty_scale=scale).state_noise_std
+                    np.testing.assert_array_equal(scaled, base * scale)
+                    if scale > 0:
+                        np.testing.assert_allclose(scaled[:, JOINT_COLUMNS] / scaled[0, 0],
+                                                   base[:, JOINT_COLUMNS] / base[0, 0], rtol=1e-14)
+                    for split in ('train_sim', 'val_real', 'val_sim'):
+                        self.assertIsNone(self.dataset(root, split, state_noise_uncertainty_scale=scale).state_noise_std)
+
+    def test_invalid_and_unused_scale_fail_explicitly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); self.fixture(root)
+            for scale in (-.1, float('nan'), float('inf')):
+                with self.subTest(scale=scale):
+                    with self.assertRaisesRegex(ValueError, 'scale must be finite and non-negative'):
+                        self.dataset(root, state_noise_uncertainty_scale=scale)
+                    config = TrainConfig()
+                    config.flow.state_noise_uncertainty_scale = scale
+                    with self.assertRaisesRegex(ValueError, 'scale must be finite and non-negative'):
+                        validate_train_config(config, root, root / 'parent.pt')
+            config = TrainConfig()
+            config.flow.state_noise_uncertainty_scale = .2
+            with self.assertRaisesRegex(ValueError, 'scale requires'):
+                validate_train_config(config, root, root / 'parent.pt')
 
     def test_missing_source_fails_instead_of_using_snr(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -166,10 +197,13 @@ class JointUncertaintyTests(unittest.TestCase):
             config = TrainConfig(cache_root=str(root), batch_size=2, num_workers=0, train_steps=1,
                                  mixture_preset='load_the_plates_into_the_dish_rack')
             config.flow.state_noise_uncertainty_path = str(table)
+            config.flow.state_noise_uncertainty_scale = .20119797245498616
             scope = SimpleNamespace(rank=0, world=4)
             stats = {k: dict(mean=np.zeros(14), std=np.ones(14)) for k in ('state', 'actions')}
             _, datasets = build_train_loader(config, config.resolve_mixture(), stats, scope, 0, config.model)
             self.assertIsNotNone(datasets[0].state_noise_std)
+            np.testing.assert_allclose(datasets[0].state_noise_std[0, JOINT_COLUMNS],
+                                       np.deg2rad(np.arange(1, 13)) * config.flow.state_noise_uncertainty_scale)
             self.assertIsNone(datasets[1].state_noise_std)
             _, validation = build_val_loaders(config, config.resolve_mixture(), stats, scope, config.model)
             self.assertTrue(all(dataset.state_noise_std is None for _, dataset in validation))
@@ -236,7 +270,9 @@ class UncertaintyLauncherTests(unittest.TestCase):
                 return out
             a, b = flatten(old), flatten(new)
             self.assertEqual({k for k in a if a[k] != b[k]},
-                             {'output_dir', 'flow.state_noise_snr', 'flow.state_noise_uncertainty_path'})
+                             {'output_dir', 'flow.state_noise_snr', 'flow.state_noise_uncertainty_path',
+                              'flow.state_noise_uncertainty_scale'})
+            self.assertEqual(config.flow.state_noise_uncertainty_scale, .20119797245498616)
             self.assertEqual(config.batch_size * 4, 352)
             self.assertEqual(config.train_steps, 100000)
             self.assertTrue(config.load_pretrained)
@@ -246,6 +282,21 @@ class UncertaintyLauncherTests(unittest.TestCase):
             self.assertIn('keeping existing camera', result.stdout.lower())
             self.assertNotIn('40 dB', result.stdout)
             self.assertEqual((output / 'exit_code').read_text().strip(), '0')
+
+    def test_custom_scale_reaches_actual_torchrun_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo, cache, env, capture = self.fixture(root)
+            env['WRIST_UNCERTAINTY_SCALE'] = '0.5'
+            output = root / 'half_output'; output.mkdir()
+            result = subprocess.run(['bash', str(repo / 'train_cape_wrist_uncertainty.sh'), '--run', str(output)],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            args = json.loads(capture.read_text())['args']
+            config = tyro.cli(TrainConfig, args=args[args.index('train.py')+1:])
+            self.assertEqual(config.flow.state_noise_uncertainty_scale, .5)
+            self.assertIsNone(config.flow.state_noise_snr)
+            self.assertFalse(config.flow.state_noise_sim)
 
     def test_detached_failure_survives_submission_and_records_exit(self):
         with tempfile.TemporaryDirectory() as directory:
