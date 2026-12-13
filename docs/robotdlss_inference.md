@@ -29,12 +29,55 @@ any evaluation, `scripts/check_robotdlss_eval_env.py` checks dependency imports/
 versions, CUDA GPU 0, nonempty checkpoint and bundled reference files. It exits
 with visible errors and an install command if requirements are missing. It does
 not install packages, download models or claim the node's entire runtime has
-been validated. Official weights download on first use unless cached, so the
-node needs Hugging Face access or existing local model snapshots.
+been validated. The detached preparation stage below downloads the official
+weights once into shared storage; other nodes wait and reuse that same copy.
 
 After pulling the CaPE branch and installing the optional dependencies once in
 the shared environment, the four commands above start the full evaluations.
 Do not use GPU IDs 1/2/3 on these single-visible-GPU nodes.
+
+## Shared official model weights
+
+All four evals launchers use **/data/abc_robotdlss_models** on the shared mount:
+
+```text
+/data/abc_robotdlss_models/
+  model/           # official RobotDLSS config and weights
+  flux/            # official FLUX transformer, VAE and scheduler
+  inventory.json   # pinned Hub revisions, expected sizes and hashes
+  ready.json       # published only after all selected files verify
+```
+
+The directory can be selected with ROBOTDLSS_SHARED_MODELS_DIR. The dedicated
+scripts set this variable automatically. In the detached group job, BEFORE any
+policy seed is launched, `scripts/prepare_robotdlss_models.py` prepares it. One
+node wins an atomic directory lock and downloads the pinned official files;
+other nodes wait and then reuse them. Files are saved directly into these model
+folders using Hugging Face local_dir, without a separate full blob copy under
+each node's home directory. Global HF_HOME/HF_HUB_CACHE and the policy's existing
+CLIP/DINO caches are not redirected.
+
+The selected files are verified against official Hub metadata: LFS SHA256 for
+large weights and Git blob SHA1 for regular configs. No ready marker is published
+on failure. Partial files and the inventory are retained for resume; completed
+verified files are not fetched again. A heartbeat lease permits recovery after
+15 minutes without a heartbeat from a failed downloader node. Later starts use
+an offline size/mtime check against the verified marker, so they neither query
+Hugging Face nor re-hash all large files. A changed file is rechecked; a corrupt
+file is fetched again before publishing a fresh marker.
+
+After preparation, every seed is launched with explicit local
+`--robotdlss.model /data/abc_robotdlss_models/model` and
+`--robotdlss.flux /data/abc_robotdlss_models/flux`. Each node loads these shared
+files into its own GPU 0. Model inference/episode memory code and policy settings
+are unchanged. Only the first successful preparation needs Hugging Face network
+access and any required model credentials. Preparation runs under the existing
+nohup/setsid job, so terminal disconnection does not interrupt it.
+
+Watch SHARED_MODELS and [shared-models] entries in the printed GROUP_LOG. The
+whole group's exit status is also saved as GROUP_LOG.exit_code, including any
+model-preparation failure before a seed starts. Per-seed eval.log and exit_code
+files continue to work as before.
 
 Install once in the existing ABC environment:
 
@@ -181,3 +224,12 @@ groups/20 commands passed actual Tyro parsing;
 detached process/session isolation, serial execution and failure exit-code
 persistence were checked with a CPU stub. A learned-checkpoint evaluation and
 success-rate comparison still require running the launch command on the server.
+
+Shared-weight preparation adds seven focused checks: four-process concurrency
+(each fixture file fetched once), offline ready reuse, resumable failure,
+corruption-only repair, bad-hash rejection, stale/lost lease handling, and pin
+agreement with renderer defaults. Four launcher checks cover all 20 GPU-0/full
+rollout commands, shared local model paths and preparation failure before any
+policy launch. Real pinned Hub metadata was queried and confirmed eight selected
+files (12,772,316,194 bytes); no large weights were downloaded during these code
+checks and the H100/shared-mount execution remains to be observed on the server.

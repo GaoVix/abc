@@ -21,6 +21,13 @@ GPU_ID="${GPU_ID:-0}"
 
 run_group() {
     mkdir -p "${ROBOTDLSS_OUTPUT_BASE:-outputs}"
+    local shared_model_args=()
+    if [[ -n "${ROBOTDLSS_SHARED_MODELS_DIR:-}" ]]; then
+        printf 'SHARED_MODELS=%s\n' "$ROBOTDLSS_SHARED_MODELS_DIR"
+        "$PYTHON" -u scripts/prepare_robotdlss_models.py --root "$ROBOTDLSS_SHARED_MODELS_DIR"
+        shared_model_args=(--robotdlss.model "$ROBOTDLSS_SHARED_MODELS_DIR/model"
+                           --robotdlss.flux "$ROBOTDLSS_SHARED_MODELS_DIR/flux")
+    fi
     for seed in "${seeds[@]}"; do
         output=$(mktemp -d "${ROBOTDLSS_OUTPUT_BASE:-outputs}/eval_robotdlss_group${group}_pseed${seed}_$(date +%Y%m%d_%H%M%S)_XXXXXX")
         printf 'POLICY_SEED=%s\nOUTPUT=%s\n' "$seed" "$output"
@@ -42,7 +49,7 @@ run_group() {
             --no-compensate-arm-bases \
             --randomization '{"plate_count":3,"plate_variant":"plate_0","dish_rack_variant":"dish_rack_0","randomize_variants":false,"randomize_scales":false,"randomize_arm_bases":false,"arm_base_source":"xml","arm_collision_mode":"eef_only"}' \
             --robotdlss.enabled --robotdlss.short-side 512 \
-            --log-every-chunk --output-dir "$output" "$@" \
+            --log-every-chunk --output-dir "$output" "$@" "${shared_model_args[@]}" \
             > "$output/eval.log" 2>&1 < /dev/null || code=$?
         printf '%s\n' "$code" > "$output/exit_code"
         if ((code)); then
@@ -54,12 +61,15 @@ run_group() {
 
 if [[ "${ROBOTDLSS_FOREGROUND:-0}" == 1 ]]; then
     # Serial seeds: each model owns substantial VRAM. No five-way model duplication.
+    if [[ -n "${ROBOTDLSS_GROUP_LOG:-}" ]]; then
+        trap 'code=$?; printf "%s\n" "$code" > "$ROBOTDLSS_GROUP_LOG.exit_code"' EXIT
+    fi
     run_group "$@"
 else
     command -v setsid > /dev/null
     mkdir -p "${ROBOTDLSS_OUTPUT_BASE:-outputs}"
     group_log=$(mktemp "${ROBOTDLSS_OUTPUT_BASE:-outputs}/robotdlss_group${group}_XXXXXX.log")
-    nohup setsid env ROBOTDLSS_FOREGROUND=1 bash "$0" "$group" "$@" \
+    nohup setsid env ROBOTDLSS_FOREGROUND=1 ROBOTDLSS_GROUP_LOG="$group_log" bash "$0" "$group" "$@" \
         > "$group_log" 2>&1 < /dev/null &
     pid=$!
     printf '%s\n' "$pid" > "$group_log.pid"

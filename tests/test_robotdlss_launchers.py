@@ -30,16 +30,21 @@ class SingleNodeLauncherTests(unittest.TestCase):
         self.receipt = self.root / "commands.jsonl"
         self.python = self.root / "python"
         self.python.write_text(f"#!{sys.executable}\n" + '''import json,os,sys
+args=sys.argv[1:]
+if args and args[0]=="-u":args=args[1:]
 with open(os.environ["RECEIPT"], "a") as f:
-    f.write(json.dumps(dict(args=sys.argv[1:],gpu=os.environ["GPU_ID"]))+"\\n")
-if sys.argv[1].endswith("check_robotdlss_eval_env.py"):
+    f.write(json.dumps(dict(args=args,gpu=os.environ["GPU_ID"]))+"\\n")
+if args[0].endswith("check_robotdlss_eval_env.py"):
     sys.exit(int(os.environ.get("PREFLIGHT_EXIT", "0")))
+if args[0].endswith("prepare_robotdlss_models.py"):
+    sys.exit(int(os.environ.get("MODELS_EXIT", "0")))
 ''')
         self.python.chmod(0o755)
         # Inherited settings from earlier multi-GPU/short tests must not leak.
         self.env = dict(os.environ, CHECKPOINT=str(self.checkpoint), ABC_PYTHON=str(self.python),
                         ROBOTDLSS_OUTPUT_BASE=str(self.root / "output"), RECEIPT=str(self.receipt),
-                        GPU_ID="3", NUM_WORLDS="1", NUM_CHUNKS="3", ROBOTDLSS_FOREGROUND="1")
+                        GPU_ID="3", NUM_WORLDS="1", NUM_CHUNKS="3", ROBOTDLSS_FOREGROUND="1",
+                        ROBOTDLSS_SHARED_MODELS_DIR=str(self.root / "shared_models"))
 
     def tearDown(self):
         self.temp.cleanup()
@@ -61,6 +66,10 @@ if sys.argv[1].endswith("check_robotdlss_eval_env.py"):
         evals = [r for r in rows if r["args"][0] == "eval_policy.py"]
         self.assertEqual(len(checks), 4)
         self.assertEqual(len(evals), 20)
+        preparations = [r for r in rows if r["args"][0].endswith("prepare_robotdlss_models.py")]
+        self.assertEqual(len(preparations), 4)
+        for row in preparations:
+            self.assertEqual(row["args"][-2:], ["--root", str(self.root / "shared_models")])
         for row in checks:
             self.assertEqual(row["args"][-2:], ["--gpu-id", "0"])
         actual_seeds = {i: [] for i in range(4)}
@@ -76,6 +85,8 @@ if sys.argv[1].endswith("check_robotdlss_eval_env.py"):
             self.assertTrue(config.rtc and config.model.use_cape and config.robotdlss.enabled)
             self.assertEqual((config.rtc_prefix_length, config.rtc_inference_lead_steps), (4, 4))
             self.assertEqual(config.robotdlss.short_side, 512)
+            self.assertEqual(config.robotdlss.model, str(self.root / "shared_models/model"))
+            self.assertEqual(config.robotdlss.flux, str(self.root / "shared_models/flux"))
             group = int(re.search(r"eval_robotdlss_group([0-3])_", config.output_dir)[1])
             actual_seeds[group].append(config.policy_seed)
         for group in range(4):
@@ -91,6 +102,20 @@ if sys.argv[1].endswith("check_robotdlss_eval_env.py"):
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0]["args"][0].endswith("check_robotdlss_eval_env.py"))
         self.assertFalse((self.root / "output").exists())
+
+    def test_model_preparation_failure_stops_all_seed_submissions(self):
+        result = subprocess.run(["bash", "evals0.sh"], cwd=self.root,
+                                env=dict(self.env, MODELS_EXIT="9"), capture_output=True, check=True)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status = list((self.root / "output").glob("*.log.exit_code"))
+            if status:
+                break
+            time.sleep(.05)
+        self.assertEqual(len(status), 1)
+        self.assertEqual(status[0].read_text().strip(), "9")
+        rows = [json.loads(s) for s in self.receipt.read_text().splitlines()]
+        self.assertFalse(any(r["args"][0] == "eval_policy.py" for r in rows))
 
     def test_checker_reports_missing_environment_and_checkpoint_without_loading_weights(self):
         spec = importlib.util.spec_from_file_location("abc_eval_env_check", ROOT / "scripts/check_robotdlss_eval_env.py")

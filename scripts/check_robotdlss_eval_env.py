@@ -97,8 +97,8 @@ def main() -> int:
             print(f"[env] ERROR: {error}", file=sys.stderr)
         return 1
     print("[env] Dependencies, GPU, checkpoint and reference files ready.", flush=True)
-    print("[env] Official weights download on first use through Hugging Face unless cached; "
-          "this check does not verify network access or download models.", flush=True)
+    print("[env] No weights were downloaded by this check; evals0-3 prepare/reuse shared official models "
+          "in the detached group job.", flush=True)
     return 0
 
 
