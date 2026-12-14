@@ -1,7 +1,7 @@
 """Run the real eval with bounded, read-only RGB taps at the model boundary.
 
-Accepts the same CLI as eval_policy.py. Use ABC_EVAL_SCRIPT to select this
-entrypoint without changing policy, sampler, scene, or RobotDLSS settings.
+Accepts the same CLI as eval_policy.py. Run this separate entrypoint with the
+original eval arguments; production launchers and running jobs stay untouched.
 """
 from __future__ import annotations
 

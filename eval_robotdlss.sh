@@ -15,23 +15,12 @@ esac
 
 CHECKPOINT="${CHECKPOINT:-/data/dit_three_stage_filtered_cape_wrists_topavg_noise40_real_only_bs88_20261129_175736/100000.pt}"
 PYTHON="${ABC_PYTHON:-.venv/bin/python}"
-EVAL_SCRIPT="${ABC_EVAL_SCRIPT:-eval_policy.py}"
 GPU_ID="${GPU_ID:-0}"
 [[ -s "$CHECKPOINT" ]] || { echo "Checkpoint not found: $CHECKPOINT" >&2; exit 1; }
 [[ -x "$PYTHON" ]] || { echo "Python not found: $PYTHON" >&2; exit 1; }
-[[ -f "$EVAL_SCRIPT" ]] || { echo "Eval entrypoint not found: $EVAL_SCRIPT" >&2; exit 1; }
-if [[ -n "${ROBOTDLSS_RESUME_POLICY_SEED:-}" ]]; then
-    [[ " ${seeds[*]} " == *" $ROBOTDLSS_RESUME_POLICY_SEED "* ]] || { echo "Resume seed is not in this group" >&2; exit 1; }
-    [[ "${ROBOTDLSS_RESUME_FIRST_WORLD:-}" =~ ^[0-9]+$ ]] || { echo "Resume world must be an integer" >&2; exit 1; }
-    (( ROBOTDLSS_RESUME_FIRST_WORLD < ${NUM_WORLDS:-100} )) || { echo "Resume world exceeds eval horizon" >&2; exit 1; }
-fi
 
 run_group() {
     printf 'POLICY_CHECKPOINT=%s\n' "$CHECKPOINT"
-    printf 'EVAL_ENTRYPOINT=%s\n' "$EVAL_SCRIPT"
-    if [[ -n "${ROBOTDLSS_RESUME_POLICY_SEED:-}" ]]; then
-        printf 'RESUME_POLICY_SEED=%s\nRESUME_FIRST_WORLD=%s\n' "$ROBOTDLSS_RESUME_POLICY_SEED" "$ROBOTDLSS_RESUME_FIRST_WORLD"
-    fi
     mkdir -p "${ROBOTDLSS_OUTPUT_BASE:-outputs}"
     local shared_model_args=()
     if [[ -n "${ROBOTDLSS_SHARED_MODELS_DIR:-}" ]]; then
@@ -40,25 +29,14 @@ run_group() {
         shared_model_args=(--robotdlss.model "$ROBOTDLSS_SHARED_MODELS_DIR/model"
                            --robotdlss.flux "$ROBOTDLSS_SHARED_MODELS_DIR/flux")
     fi
-    local resume_waiting=0
-    [[ -n "${ROBOTDLSS_RESUME_POLICY_SEED:-}" ]] && resume_waiting=1
     for seed in "${seeds[@]}"; do
-        local resume_args=()
-        if ((resume_waiting)) && [[ "$seed" != "$ROBOTDLSS_RESUME_POLICY_SEED" ]]; then continue; fi
-        if [[ "$seed" == "${ROBOTDLSS_RESUME_POLICY_SEED:-}" ]]; then
-            resume_waiting=0
-            # Earlier seeds are already complete; resume only this seed's worlds.
-            local remaining_worlds=()
-            for ((world=ROBOTDLSS_RESUME_FIRST_WORLD; world<${NUM_WORLDS:-100}; world++)); do remaining_worlds+=("$world"); done
-            resume_args=(--world-indices "${remaining_worlds[@]}")
-        fi
         output=$(mktemp -d "${ROBOTDLSS_OUTPUT_BASE:-outputs}/eval_robotdlss_group${group}_pseed${seed}_$(date +%Y%m%d_%H%M%S)_XXXXXX")
         printf 'POLICY_SEED=%s\nOUTPUT=%s\n' "$seed" "$output"
         code=0
         OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
         CUBLAS_WORKSPACE_CONFIG=:4096:8 PYTHONHASHSEED=0 \
         PYTHONUNBUFFERED=1 PYTHONFAULTHANDLER=1 MUJOCO_GL=egl \
-        "$PYTHON" "$EVAL_SCRIPT" \
+        "$PYTHON" eval_policy.py \
             --checkpoint "$CHECKPOINT" --policy dit \
             --model.use-cape --model.cape-camera-keys left right \
             --model.cape-reference-frame top_average \
@@ -72,7 +50,7 @@ run_group() {
             --no-compensate-arm-bases \
             --randomization '{"plate_count":3,"plate_variant":"plate_0","dish_rack_variant":"dish_rack_0","randomize_variants":false,"randomize_scales":false,"randomize_arm_bases":false,"arm_base_source":"xml","arm_collision_mode":"eef_only"}' \
             --robotdlss.enabled --robotdlss.short-side 512 \
-            --log-every-chunk --output-dir "$output" "$@" "${resume_args[@]}" "${shared_model_args[@]}" \
+            --log-every-chunk --output-dir "$output" "$@" "${shared_model_args[@]}" \
             > "$output/eval.log" 2>&1 < /dev/null || code=$?
         printf '%s\n' "$code" > "$output/exit_code"
         if ((code)); then
