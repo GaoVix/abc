@@ -8,8 +8,8 @@ export NUM_WORLDS=100
 export NUM_CHUNKS=236
 export ROBOTDLSS_FOREGROUND=0
 export ABC_PYTHON="${ABC_PYTHON:-.venv/bin/python}"
-export CHECKPOINT="${CHECKPOINT:-/data/dit_cape_calibrated_sim_topavg_noise40_real_sim_bs88_20261212_153315_0w3IPj/100000.pt}"
-export ROBOTDLSS_OUTPUT_BASE="${ROBOTDLSS_OUTPUT_BASE:-/data/abc_robotdlss_eval}"
+export CHECKPOINT="${CHECKPOINT:-/data/dit_three_stage_filtered_cape_wrists_topavg_noise40_real_only_bs88_20261129_175736/100000.pt}"
+export ROBOTDLSS_OUTPUT_BASE="${ROBOTDLSS_OUTPUT_BASE:-/data/abc_robotdlss_eval_real_only}"
 export ROBOTDLSS_SHARED_MODELS_DIR="${ROBOTDLSS_SHARED_MODELS_DIR:-/data/abc_robotdlss_models}"
 
 [[ -x "$ABC_PYTHON" ]] || { echo "ABC Python not found: $ABC_PYTHON" >&2; exit 1; }

@@ -1,9 +1,19 @@
 # RobotDLSS observations in ABC eval
 
 `eval_robotdlss.sh 0|1|2|3` uses the corresponding `eval0/1/2/3.sh` seed
-group and the same checkpoint, physics, CaPE, RTC, horizon and policy settings.
+group, physics, CaPE, RTC, horizon and policy sampling settings.
 Each group runs its five seeds serially to avoid loading five renderers on the
 same GPU. The original launchers and disabled-by-default eval behavior are unchanged.
+
+The policy checkpoint now defaults to the previously completed **real-only**
+wrist-CaPE, 40 dB input-noise, 100k model:
+
+```text
+/data/dit_three_stage_filtered_cape_wrists_topavg_noise40_real_only_bs88_20261129_175736/100000.pt
+```
+
+`CHECKPOINT` can override its location. This is the policy checkpoint, separate
+from the shared official RobotDLSS/FLUX rendering weights below.
 
 For **four separate single-GPU H100 nodes**, use the dedicated launchers:
 
@@ -18,12 +28,13 @@ Each launcher fixes GPU_ID=0, 100 worlds/seed, 236 chunks/world and detached
 execution even if a prior shell exported short-test or multi-GPU settings.
 Each node runs its original five seeds serially. RGB conversion, Pillow order,
 original policy settings and per-episode memory are unchanged. Outputs default
-to `/data/abc_robotdlss_eval`; ROBOTDLSS_OUTPUT_BASE may select another log root.
+to `/data/abc_robotdlss_eval_real_only`; ROBOTDLSS_OUTPUT_BASE may select another
+log root. Previous evaluations made with the real+sim checkpoint remain separate.
 
 The four nodes share the repository/storage and its working ABC `.venv`. Install
 the optional dependencies below ONCE in that shared environment, not once per
 node. Each node still needs a compatible Python/CUDA runtime and read access to
-the same checkpoint at the original default path.
+the same real-only checkpoint at its default path.
 CHECKPOINT may select that checkpoint's actual path on a node. Before submitting
 any evaluation, `scripts/check_robotdlss_eval_env.py` checks dependency imports/
 versions, CUDA GPU 0, nonempty checkpoint and bundled reference files. It exits

@@ -13,13 +13,14 @@ case "$group" in
     *) echo "Expected seed group 0, 1, 2 or 3" >&2; exit 2 ;;
 esac
 
-CHECKPOINT="${CHECKPOINT:-/data/dit_cape_calibrated_sim_topavg_noise40_real_sim_bs88_20261212_153315_0w3IPj/100000.pt}"
+CHECKPOINT="${CHECKPOINT:-/data/dit_three_stage_filtered_cape_wrists_topavg_noise40_real_only_bs88_20261129_175736/100000.pt}"
 PYTHON="${ABC_PYTHON:-.venv/bin/python}"
 GPU_ID="${GPU_ID:-0}"
 [[ -s "$CHECKPOINT" ]] || { echo "Checkpoint not found: $CHECKPOINT" >&2; exit 1; }
 [[ -x "$PYTHON" ]] || { echo "Python not found: $PYTHON" >&2; exit 1; }
 
 run_group() {
+    printf 'POLICY_CHECKPOINT=%s\n' "$CHECKPOINT"
     mkdir -p "${ROBOTDLSS_OUTPUT_BASE:-outputs}"
     local shared_model_args=()
     if [[ -n "${ROBOTDLSS_SHARED_MODELS_DIR:-}" ]]; then

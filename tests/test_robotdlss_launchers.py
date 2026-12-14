@@ -33,7 +33,9 @@ class SingleNodeLauncherTests(unittest.TestCase):
 args=sys.argv[1:]
 if args and args[0]=="-u":args=args[1:]
 with open(os.environ["RECEIPT"], "a") as f:
-    f.write(json.dumps(dict(args=args,gpu=os.environ["GPU_ID"]))+"\\n")
+    f.write(json.dumps(dict(args=args,gpu=os.environ["GPU_ID"],
+        checkpoint=os.environ.get("CHECKPOINT"),
+        output_base=os.environ.get("ROBOTDLSS_OUTPUT_BASE")))+"\\n")
 if args[0].endswith("check_robotdlss_eval_env.py"):
     sys.exit(int(os.environ.get("PREFLIGHT_EXIT", "0")))
 if args[0].endswith("prepare_robotdlss_models.py"):
@@ -48,6 +50,31 @@ if args[0].endswith("prepare_robotdlss_models.py"):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_all_four_public_defaults_select_the_historical_real_only_policy(self):
+        # Exercise the real shell launchers without inherited CHECKPOINT/output
+        # overrides; the fixture captures the handoff without loading any model.
+        (self.root / "eval_robotdlss.sh").write_text(
+            '#!/usr/bin/env bash\n"$ABC_PYTHON" --capture-defaults "$@"\n'
+        )
+        env = dict(self.env)
+        env.pop("CHECKPOINT")
+        env.pop("ROBOTDLSS_OUTPUT_BASE")
+        for group in range(4):
+            subprocess.run(["bash", f"evals{group}.sh"], cwd=self.root,
+                           env=env, check=True, capture_output=True)
+        rows = [json.loads(line) for line in self.receipt.read_text().splitlines()]
+        captures = [row for row in rows if row["args"][0] == "--capture-defaults"]
+        self.assertEqual(len(captures), 4)
+        checkpoint = ("/data/dit_three_stage_filtered_cape_wrists_topavg_noise40_"
+                      "real_only_bs88_20261129_175736/100000.pt")
+        for group, row in enumerate(captures):
+            self.assertEqual(row["checkpoint"], checkpoint)
+            self.assertEqual(row["output_base"], "/data/abc_robotdlss_eval_real_only")
+            self.assertEqual(row["args"][1], str(group))
+        for row in rows:
+            if row["args"][0].endswith("check_robotdlss_eval_env.py"):
+                self.assertEqual(row["args"][row["args"].index("--checkpoint") + 1], checkpoint)
 
     def test_all_four_groups_use_gpu_zero_and_original_full_inference(self):
         for group in range(4):

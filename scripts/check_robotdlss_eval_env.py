@@ -49,6 +49,7 @@ def check(checkpoint: Path, gpu_id: int) -> list[str]:
     if sys.version_info < (3, 11):
         errors.append("Use the existing ABC environment with Python >= 3.11")
     checkpoint = checkpoint.expanduser()
+    print(f"[env] Policy checkpoint: {checkpoint}", flush=True)
     if not checkpoint.is_file() or checkpoint.stat().st_size == 0:
         errors.append(f"Checkpoint missing/empty on this node: {checkpoint}")
     refs = ROOT / "assets/robotdlss/dishrack"
