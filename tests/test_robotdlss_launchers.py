@@ -23,7 +23,7 @@ class SingleNodeLauncherTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="abc-single-node-")
         self.root = Path(self.temp.name)
-        for name in ("eval_robotdlss.sh", *(f"evals{i}.sh" for i in range(4))):
+        for name in ("eval_robotdlss.sh", "eval_policy.py", *(f"evals{i}.sh" for i in range(4))):
             shutil.copy2(ROOT / name, self.root / name)
         self.checkpoint = self.root / "checkpoint.pt"
         self.checkpoint.write_text("stub")
@@ -129,6 +129,29 @@ if args[0].endswith("prepare_robotdlss_models.py"):
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0]["args"][0].endswith("check_robotdlss_eval_env.py"))
         self.assertFalse((self.root / "output").exists())
+
+    def test_audited_resume_preserves_later_seeds_and_all_other_settings(self):
+        entry = self.root / 'audit.py'
+        entry.write_text('# test entrypoint; fake python captures argv\n')
+        env = dict(self.env, ABC_EVAL_SCRIPT=str(entry), ROBOTDLSS_RESUME_POLICY_SEED='2107183402',
+                   ROBOTDLSS_RESUME_FIRST_WORLD='14')
+        subprocess.run(['bash', 'evals0.sh'], cwd=self.root, env=env, check=True, capture_output=True)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            codes = list((self.root / 'output').rglob('exit_code'))
+            if len(codes) == 4: break
+            time.sleep(.05)
+        self.assertEqual(len(codes), 4)
+        rows = [json.loads(s) for s in self.receipt.read_text().splitlines()]
+        configs = [tyro.cli(SimEvalConfig, args=r['args'][1:], console_outputs=False)
+                   for r in rows if r['args'][0] == str(entry)]
+        self.assertEqual([c.policy_seed for c in configs], [2107183402, 636244850, 1004037165, 1548170658])
+        self.assertEqual(configs[0].world_indices, tuple(range(14, 100)))
+        self.assertTrue(all(c.world_indices is None for c in configs[1:]))
+        for c in configs:
+            self.assertEqual((c.num_worlds, c.num_chunks, c.diffusion_steps, c.execute_chunk_dim), (100, 236, 10, 15))
+            self.assertTrue(c.deterministic_inference and c.rtc and c.robotdlss.enabled)
+            self.assertFalse(c.fast_inference)
 
     def test_model_preparation_failure_stops_all_seed_submissions(self):
         result = subprocess.run(["bash", "evals0.sh"], cwd=self.root,
