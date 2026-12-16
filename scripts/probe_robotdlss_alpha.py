@@ -149,6 +149,8 @@ def run(args):
     originals = dict(images=SimTaskEnv._camera_images, reset=SimTaskEnv.reset,
                      step=SimTaskEnv.step_one, context=mjw.create_render_context)
     state = {}
+    executed_actions = []
+    record_actions = getattr(args, "record_actions", False)
     frames = (output / "observations.jsonl").open("w")
 
     def observed_context(*a, **kw):
@@ -192,12 +194,28 @@ def run(args):
         receipt["physics"] = eval_policy.resolved_physics(self)
         receipt["initial_hashes"] = {key: hashlib.sha256(np.asarray(getattr(self.env.data, key)).tobytes()).hexdigest()
                                      for key in ("qpos", "qvel", "ctrl")}
+        if record_actions:
+            from abc_sim.env import _GRIPPER_CTRL_MAX
+            receipt["trajectory_layout"] = dict(nq=self.env.model.nq, nv=self.env.model.nv,
+                nu=self.env.model.nu, control_indices=list(self.env._ctrl_indices),
+                gripper_indices=list(self.env._gripper_indices), gripper_scale=_GRIPPER_CTRL_MAX)
         write_json(output / "receipt.json", receipt)
         return obs
 
     def step(self, action):
+        if record_actions:
+            executed_actions.append(np.asarray(action, dtype=np.float32).copy())
         originals["step"](self, action)
         state["probe"].sample()
+        if record_actions and len(executed_actions) == 1:
+            import torch
+            receipt["policy_runtime"] = dict(strict=torch.are_deterministic_algorithms_enabled(),
+                cudnn_deterministic=torch.backends.cudnn.deterministic,
+                cudnn_benchmark=torch.backends.cudnn.benchmark,
+                cudnn_tf32=torch.backends.cudnn.allow_tf32, matmul_tf32=torch.backends.cuda.matmul.allow_tf32,
+                flash_sdp=torch.backends.cuda.flash_sdp_enabled(),
+                mem_efficient_sdp=torch.backends.cuda.mem_efficient_sdp_enabled(),
+                math_sdp=torch.backends.cuda.math_sdp_enabled())
 
     try:
         with ExitStack() as stack:
@@ -224,6 +242,9 @@ def run(args):
                     stream.write(json.dumps(row) + "\n")
             np.savez_compressed(output / "trajectory.npz", state=np.asarray(probe.trajectory),
                                 time=np.asarray([row["time_s"] for row in probe.rows]))
+            if record_actions:
+                np.savez_compressed(output / "executed_actions.npz", action=np.asarray(executed_actions),
+                                    time=np.asarray([row["time_s"] for row in probe.rows[1:]]))
 
 
 def main():
@@ -234,6 +255,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--models", type=Path, default=Path("/data/abc_robotdlss_models"))
     parser.add_argument("--gpu-id", type=int, default=0)
+    parser.add_argument("--record-actions", action="store_true", help="Record executed policy actions without changing inference")
     args = parser.parse_args()
     if not np.isfinite(args.alpha) or not 0 <= args.alpha <= 1:
         parser.error("alpha must be in [0, 1]")
