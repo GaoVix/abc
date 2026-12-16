@@ -1,9 +1,28 @@
 import unittest
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 import numpy as np
 from scripts.probe_robotdlss_alpha import SustainedLift, mix_rgb
 
 
 class AlphaProbeTests(unittest.TestCase):
+    def test_sweep_stops_if_either_endpoint_does_not_reproduce(self):
+        from scripts import run_robotdlss_alpha_world69 as experiment
+        for successes, expected in (([False], [1]), ([True, True], [1, 0])):
+            calls = []
+            def fake_case(alpha, label):
+                calls.append(alpha)
+                return {'success': successes[len(calls)-1]}
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'asset_preflight.log').write_text('CPU_SCENE_RESET_MATCHES_HISTORICAL_WORLD69')
+                with patch.object(experiment, 'ROOT', root), patch.object(experiment, 'case', fake_case), \
+                     patch.object(experiment, 'save'), patch.object(experiment, 'phase'), \
+                     patch.object(experiment.subprocess, 'check_output', return_value='reviewed_commit'):
+                    experiment.main()
+            self.assertEqual(calls, expected)
+
     def test_endpoints_preserve_exact_original_arrays(self):
         sim = np.random.default_rng(3).integers(0, 256, (3, 168, 224), dtype=np.uint8)
         converted = 255 - sim
