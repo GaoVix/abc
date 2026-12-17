@@ -64,7 +64,10 @@ def completed_eval(full):
     p = full/'full100.exit_code'
     if not p.exists():
         return None
-    assert p.read_text().strip() == '0', 'The existing full100 job failed; see its original log'
+    exit_code = p.read_text().strip()
+    if not exit_code:
+        return None  # The shared client can see the new file before its one-byte content.
+    assert exit_code == '0', 'The existing full100 job failed; see its original log'
     result = read(full/'eval/final_audit.json')
     assert result['worlds'] == result['scenes_checked'] == 100
     assert all(result[k] for k in ('config_matches', 'memory_reset_each_world', 'memory_continuous'))

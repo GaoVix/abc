@@ -88,6 +88,8 @@ class CompletionBarrierTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'eval/run').mkdir(parents=True)
             self.assertIsNone(completed_eval(root))
+            (root/'full100.exit_code').write_text('')
+            self.assertIsNone(completed_eval(root))
             (root/'full100.exit_code').write_text('1')
             with self.assertRaises(AssertionError):completed_eval(root)
             (root/'full100.exit_code').write_text('0')
