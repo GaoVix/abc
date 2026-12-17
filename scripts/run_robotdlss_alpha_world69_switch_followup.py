@@ -1,4 +1,4 @@
-"""Sample the untested counts immediately after the low-N successes."""
+"""Sample the remaining counts after N=72 that still switch before completion."""
 import argparse
 import socket
 import traceback
@@ -7,7 +7,7 @@ from scripts import run_robotdlss_alpha_world69_switch as scheduled
 from scripts.run_robotdlss_alpha_world69_switch_nodes import validate_plan
 
 
-PLAN = {'late': (5, 14), 'node_a': (6, 15), 'node_b': (7,), 'node_c': (13,)}
+PLAN = {'node_a': (73,), 'node_b': (74,)}
 
 
 def completed_counts():
@@ -21,7 +21,7 @@ def completed_counts():
         report = scheduled.read(root / 'finish_current_result.json')
         assert report['stopped_after_current'] and report['no_inference_relaunched']
         tested.update(row['initial_inferences'] for row in report['rows'])
-    for group in PLAN:
+    for group in ('late', 'node_a', 'node_b', 'node_c'):
         root = scheduled.BASE / 'switch_middle_20261217' / group
         assert root.with_name(root.name + '.exit_code').read_text().strip() == '0'
         report = scheduled.read(root / 'final_report.json')
@@ -32,7 +32,7 @@ def completed_counts():
 def main(group):
     tested = completed_counts()
     validate_plan(PLAN, tested, scheduled.read(scheduled.PRIOR / 'receipt.json')['observations'])
-    root = scheduled.BASE / 'switch_followup_20261217' / group
+    root = scheduled.BASE / 'switch_after72_20261217' / group
     root.parent.mkdir(exist_ok=True)
     root.mkdir(exist_ok=False)
     scheduled.ROOT = root
@@ -60,7 +60,7 @@ if __name__ == '__main__':
     try:
         main(args.group)
     except BaseException:
-        root = scheduled.BASE / 'switch_followup_20261217' / args.group
+        root = scheduled.BASE / 'switch_after72_20261217' / args.group
         if root.exists() and scheduled.experiment.ROOT == root:
             scheduled.experiment.phase('error', error=traceback.format_exc())
         raise
