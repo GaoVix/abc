@@ -58,10 +58,12 @@ def package(case):
             status = 'SUCCESS' if result['success'] else 'FAILED'
             if schedule:
                 active_alpha = observations[observed]['alpha_sim_weight']
-                title = (f'World 69 | sim RGB={active_alpha*100:g}% | inference={observed+1} '
+                title = (f'World {world["world_index"]} | policy seed={summary["config"]["policy_seed"]} '
+                         f'| sim RGB={active_alpha*100:g}% | inference={observed+1} '
                          f'| switch after N={schedule["initial_inferences"]} | {status} | sim t={t:.1f}s')
             else:
-                title = f'World 69 | original sim weight alpha={alpha:g} | {status} | sim t={t:.1f}s'
+                title = (f'World {world["world_index"]} | policy seed={summary["config"]["policy_seed"]} '
+                         f'| original sim weight alpha={alpha:g} | {status} | sim t={t:.1f}s')
             draw.text((12, 10), title, fill='white')
             rows = [('Original simulation render', None),
                     ('RobotDLSS RGB (observation cadence)' if alpha < 1 else 'RobotDLSS disabled: original RGB', 'converted'),
@@ -88,7 +90,8 @@ def package(case):
         decoded = sum(1 for _ in video.decode(video=0))
     if decoded != frames:
         raise RuntimeError(f'Video frame count {decoded} != {frames}')
-    report = dict(alpha_sim_weight=alpha, success=result['success'], reward=result['reward'],
+    report = dict(world_index=world['world_index'], policy_seed=summary['config']['policy_seed'],
+                  alpha_sim_weight=alpha, success=result['success'], reward=result['reward'],
                   max_reward=result['max_reward'], steps=result['steps'], grasp=result['grasp'],
                   duration_sim_s=duration, frames=frames, fps=fps,
                   policy_observations=len(observations), observation_cadence='held until next actual observation',
