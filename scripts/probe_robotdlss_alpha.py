@@ -35,6 +35,20 @@ def write_json(path, value):
     Path(path).write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
 
 
+def inference_alpha(index, initial_alpha, alpha_after=None, initial_inferences=None):
+    """Zero-based real observation index; warmup calls do not advance it."""
+    if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+        raise ValueError("index must be a nonnegative integer")
+    if (alpha_after is None) != (initial_inferences is None):
+        raise ValueError("alpha_after and initial_inferences must be supplied together")
+    if initial_inferences is not None:
+        if not isinstance(initial_inferences, int) or isinstance(initial_inferences, bool) or initial_inferences < 0:
+            raise ValueError("initial_inferences must be a nonnegative integer")
+        if not np.isfinite(alpha_after) or not 0 <= alpha_after <= 1:
+            raise ValueError("alpha_after must be finite and in [0, 1]")
+    return alpha_after if initial_inferences is not None and index >= initial_inferences else initial_alpha
+
+
 class SustainedLift:
     """Require opposed finger contacts, 2 cm COM lift and 0.2 s free of support."""
 
@@ -133,9 +147,13 @@ def run(args):
         raise ValueError("Historical world was resampled; use its exact reset seed explicitly")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
+    alpha_after = getattr(args, "alpha_after", None)
+    initial_inferences = getattr(args, "initial_inferences", None)
+    inference_alpha(0, args.alpha, alpha_after, initial_inferences)
+    scheduled = initial_inferences is not None
     cfg = replay_config(dict(config=historical["config"], checkpoint=historical["checkpoint"],
                              world=world), output / "run", args.gpu_id)
-    cfg.robotdlss = RobotDLSSConfig(enabled=args.alpha < 1,
+    cfg.robotdlss = RobotDLSSConfig(enabled=args.alpha < 1 or (alpha_after is not None and alpha_after < 1),
         model=str(args.models / "model"), flux=str(args.models / "flux"),
         references=str(Path(__file__).resolve().parents[1] / "assets/robotdlss/dishrack"))
     cfg.save_video, cfg.video_every_n_actions, cfg.video_fps = True, 3, 10
@@ -146,9 +164,16 @@ def run(args):
         checkpoint=cfg.checkpoint, shadows=[], observations=0,
         blend_stage="independent original Pillow resizes -> uint8 RGB blend -> original policy preprocessing",
         memory_inputs="unmixed official RobotDLSS outputs only; reset on episode start")
+    if scheduled:
+        receipt["alpha_schedule"] = dict(initial_alpha=args.alpha, alpha_after=alpha_after,
+            initial_inferences=initial_inferences, first_after_inference=initial_inferences + 1,
+            indexing="First N real inference observations use initial_alpha; inference N+1 uses alpha_after. Warmup excluded.",
+            switch_observation=None)
     originals = dict(images=SimTaskEnv._camera_images, reset=SimTaskEnv.reset,
                      step=SimTaskEnv.step_one, context=mjw.create_render_context)
     state = {}
+    image_metadata = {}
+    inference_calls = []
     executed_actions = []
     record_actions = getattr(args, "record_actions", False)
     frames = (output / "observations.jsonl").open("w")
@@ -166,19 +191,28 @@ def run(args):
         if not for_policy:
             return prepared
         index = receipt["observations"]
+        active_alpha = inference_alpha(index, args.alpha, alpha_after, initial_inferences)
+        if scheduled and index == initial_inferences:
+            receipt["alpha_schedule"]["switch_observation"] = dict(
+                frame=index, inference_number=index + 1, time_s=float(self.env.data.time))
+            write_json(output / "receipt.json", receipt)
         folder = output / "policy_observations" / f"{index:04d}"
         folder.mkdir(parents=True)
         result, hashes = {}, {}
         for name in self.camera_keys:
             sim = np.asarray(Image.fromarray(pixels[name].transpose(1, 2, 0)).resize(
                 (self.width, self.height))).transpose(2, 0, 1).copy()
-            mixed = mix_rgb(sim, prepared[name], args.alpha)
+            mixed = mix_rgb(sim, prepared[name], active_alpha)
             result[name] = mixed
             for label, array in (("sim", sim), ("converted", prepared[name]), ("policy", mixed)):
                 Image.fromarray(array.transpose(1, 2, 0)).save(folder / f"{name}_{label}.png")
             hashes[name] = {label: hashlib.sha256(array.tobytes()).hexdigest()
                            for label, array in (("sim", sim), ("converted", prepared[name]), ("policy", mixed))}
-        frames.write(json.dumps(dict(frame=index, time_s=float(self.env.data.time), hashes=hashes)) + "\n")
+        observation = dict(frame=index, time_s=float(self.env.data.time), hashes=hashes)
+        if scheduled:
+            observation.update(inference_number=index + 1, alpha_sim_weight=active_alpha)
+            image_metadata[id(result)] = observation
+        frames.write(json.dumps(observation) + "\n")
         frames.flush()
         receipt["observations"] += 1
         return result
@@ -217,13 +251,37 @@ def run(args):
                 mem_efficient_sdp=torch.backends.cuda.mem_efficient_sdp_enabled(),
                 math_sdp=torch.backends.cuda.math_sdp_enabled())
 
+    original_infer = eval_policy.DiTInferencePolicy.infer
+    original_warmup = eval_policy.DiTInferencePolicy.warmup_rtc
+
+    def recorded_infer(self, obs, *a, **kw):
+        if not state.get("warming_up", False):
+            observation = image_metadata[id(obs["images"])]
+            assert observation["frame"] == len(inference_calls), "Observation/inference ordering changed"
+            inference_calls.append({k: observation[k] for k in
+                                    ("frame", "inference_number", "time_s", "alpha_sim_weight")})
+        return original_infer(self, obs, *a, **kw)
+
+    def recorded_warmup(self, *a, **kw):
+        state["warming_up"] = True
+        try:
+            return original_warmup(self, *a, **kw)
+        finally:
+            state["warming_up"] = False
+
     try:
         with ExitStack() as stack:
+            if scheduled:
+                stack.enter_context(patch.object(eval_policy.DiTInferencePolicy, "infer", recorded_infer))
+                stack.enter_context(patch.object(eval_policy.DiTInferencePolicy, "warmup_rtc", recorded_warmup))
             for obj, name, fn in ((mjw, "create_render_context", observed_context),
                 (SimTaskEnv, "_camera_images", images), (SimTaskEnv, "reset", reset),
                 (SimTaskEnv, "step_one", step), (SimTaskEnv, "step_one_vanilla", step)):
                 stack.enter_context(patch.object(obj, name, fn))
             summary = eval_policy.run_eval(cfg)
+        if scheduled:
+            assert len(inference_calls) == receipt["observations"], "Not every observation reached inference"
+            receipt["real_inference_calls"] = len(inference_calls)
         current = summary["worlds"][0]
         result = dict(alpha_sim_weight=args.alpha, success=current["success"],
                       reward=current["reward"], max_reward=current["max_reward"],
@@ -234,6 +292,8 @@ def run(args):
         return result
     finally:
         frames.close()
+        if scheduled:
+            (output / "inference_calls.jsonl").write_text("".join(json.dumps(r) + "\n" for r in inference_calls))
         write_json(output / "receipt.json", receipt)
         if "probe" in state:
             probe = state["probe"]
@@ -256,9 +316,15 @@ def main():
     parser.add_argument("--models", type=Path, default=Path("/data/abc_robotdlss_models"))
     parser.add_argument("--gpu-id", type=int, default=0)
     parser.add_argument("--record-actions", action="store_true", help="Record executed policy actions without changing inference")
+    parser.add_argument("--alpha-after", type=float, help="Sim weight after the first N real inference observations")
+    parser.add_argument("--initial-inferences", type=int, help="N: inference 1..N use --alpha, inference N+1 uses --alpha-after")
     args = parser.parse_args()
     if not np.isfinite(args.alpha) or not 0 <= args.alpha <= 1:
         parser.error("alpha must be in [0, 1]")
+    try:
+        inference_alpha(0, args.alpha, args.alpha_after, args.initial_inferences)
+    except ValueError as error:
+        parser.error(str(error))
     run(args)
 
 

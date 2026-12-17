@@ -24,6 +24,7 @@ def package(case):
     duration = world['steps'] * dt
     fps, frames = 10, math.ceil(duration * 10) + 1
     alpha = result['alpha_sim_weight']
+    schedule = result.get('receipt', {}).get('alpha_schedule')
     path = case / 'before_after.mp4'
     raw_path = case / 'run' / f"world_{world['world_index']:03d}.mp4"
     cached_index, cached_images = None, None
@@ -55,7 +56,13 @@ def package(case):
             canvas = Image.new('RGB', (960, 872), '#151a23')
             draw = ImageDraw.Draw(canvas)
             status = 'SUCCESS' if result['success'] else 'FAILED'
-            draw.text((12, 10), f'World 69 | original sim weight alpha={alpha:g} | {status} | sim t={t:.1f}s', fill='white')
+            if schedule:
+                active_alpha = observations[observed]['alpha_sim_weight']
+                title = (f'World 69 | sim RGB={active_alpha*100:g}% | inference={observed+1} '
+                         f'| switch after N={schedule["initial_inferences"]} | {status} | sim t={t:.1f}s')
+            else:
+                title = f'World 69 | original sim weight alpha={alpha:g} | {status} | sim t={t:.1f}s'
+            draw.text((12, 10), title, fill='white')
             rows = [('Original simulation render', None),
                     ('RobotDLSS RGB (observation cadence)' if alpha < 1 else 'RobotDLSS disabled: original RGB', 'converted'),
                     ('RGB supplied to policy (observation cadence)', 'policy')]
@@ -87,6 +94,8 @@ def package(case):
                   policy_observations=len(observations), observation_cadence='held until next actual observation',
                   raw_cadence='native raw video sampled every three control actions',
                   bytes=path.stat().st_size, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    if schedule:
+        report['alpha_schedule'] = schedule
     (case / 'video_report.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report), flush=True)
 
