@@ -51,6 +51,12 @@ def case(alpha, label):
             stdout=log, stderr=subprocess.STDOUT)
         (ROOT / f'{label}.pid').write_text(str(process.pid))
         code = process.wait()
+    return finish_case(alpha, label, code)
+
+
+def finish_case(alpha, label, code):
+    """Package an already finished probe without launching another inference."""
+    output = ROOT / label
     (ROOT / f'{label}.exit_code').write_text(str(code))
     if code:
         raise RuntimeError(f'{label} failed with exit {code}; see {label}.log')

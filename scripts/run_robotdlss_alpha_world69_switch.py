@@ -101,6 +101,12 @@ def run_case(n, label=None):
     argv[argv.index('--initial-inferences')+1] = str(n)
     experiment.save(ROOT / 'launch.json', manifest)
     row = experiment.case(LOW, label)
+    return finalize_scheduled_case(row, n)
+
+
+def finalize_scheduled_case(row, n):
+    """Audit and publish one completed scheduled case; never rerun its probe."""
+    label = row['case']
     assert row['video_exit_code'] == 0
     row.update(initial_inferences=n, alpha_after=HIGH)
     proof = audit(ROOT / label, n)
