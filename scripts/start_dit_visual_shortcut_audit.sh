@@ -8,7 +8,7 @@ shift
 PYTHON="${ABC_PYTHON:-$REPO/.venv/bin/python}"
 AUDIT_SCRIPT="${ABC_AUDIT_SCRIPT:-scripts/audit_dit_visual_shortcuts.py}"
 case "$AUDIT_SCRIPT" in
-  scripts/audit_dit_visual_shortcuts.py|scripts/audit_dit_libero_noise.py) ;;
+  scripts/audit_dit_visual_shortcuts.py|scripts/audit_dit_libero_noise.py|scripts/audit_dit_scene_perturbations.py) ;;
   *) echo 'Unsupported audit script.' >&2; exit 2 ;;
 esac
 [[ -s "$CHECKPOINT" && -x "$PYTHON" ]] || { echo 'Checkpoint or ABC Python missing.' >&2; exit 2; }

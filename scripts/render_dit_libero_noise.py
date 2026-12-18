@@ -15,13 +15,14 @@ from scripts.libero_plus_corruptions import FAMILIES
 from scripts.render_dit_attention_comparison import decoded_rgb, font, jet, overlay, pixel_attention
 
 
-def draw_grid(path, samples, camera, conditions, labels, mode, maximum, preset, title):
+def draw_grid(path, samples, camera, conditions, labels, mode, maximum, preset, title,
+              subtitle="top-only corruptions, wrist RGB / state / CaPE fixed"):
     side, left, gap, header, row_height = 224, 150, 8, 85, 259
     width, height = left + len(conditions) * (side + gap), header + len(samples) * 2 * row_height + 120
     canvas = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(canvas)
     draw.text((12, 8), title, font=font(21, True), fill="black")
-    draw.text((12, 36), f"state_only 100k | {camera} | {mode} | top-only corruptions, wrist RGB / state / CaPE fixed", font=font(14), fill="black")
+    draw.text((12, 36), f"state_only 100k | {camera} | {mode} | {subtitle}", font=font(14), fill="black")
     for col, label in enumerate(labels):
         draw.text((left + col * (side + gap), 62), label, font=font(16), fill="black")
     for index, sample in enumerate(samples):

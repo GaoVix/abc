@@ -183,3 +183,34 @@ every sample/camera/condition; per-panel relative plots are provided separately.
 Neither claims the paper's unpublished exact color normalization or its chosen
 Figure-4 sensor severity. Other six Figure-4 axes require separate scene or
 language interventions and are not represented by these sensor corruptions.
+
+## Rendered seven-axis follow-up
+
+`scripts/audit_dit_scene_perturbations.py` implements separate controlled
+initial-state snapshots at seeds 0/1/2 in the existing dishrack/YAM scene:
+
+| Axis | Intervention | Comparability |
+| --- | --- | --- |
+| Camera | top local y rotation 10 degrees | Within published LIBERO-Plus C3 2–10 degree range |
+| Layout | all three plates translated 5cm, first collision-free +/-x/y direction | O2 adaptation; exact Figure4 displacement unknown |
+| Robot init | left/right joint1 +/-0.1 rad | Published 0.1–0.5 magnitude range; bimanual adaptation |
+| Background | actual checker-material surface render, clean foreground restored by MuJoCo segmentation | B2 adaptation with explicitly recorded compositing; not LIBERO texture assets |
+| Lighting | actual diffuse RGB .7/.2/.2 and direction .5/.5/-1 | L1/L2 adaptation; exact Figure4 light unknown |
+| Language | same goal, common-sense rewrite | R2 adaptation; recorded exact prompt |
+| Sensor | official Gaussian severity5, top only | Same operator/strength as sensor sweep |
+
+Real rendered camera poses, intrinsics and state are read after every change;
+CaPE uses the existing inference transformation and the checkpoint's original
+mean. This evaluates rendered geometry, not a nominal-camera fallback for
+training data. No dataset/calibration/checkpoint is modified. Tests use actual
+CPU MuJoCo renders to verify reset/repeat, unchanged wrist RGB for top-camera
+changes, unchanged non-geometric CaPE/state, foreground-preserving background
+compositing, and absence of new penetrations for the chosen geometry changes.
+
+These initial snapshots have no GT trajectory, so they use no RTC prefix and
+measure positions0–14. Action deltas under camera/layout/robot changes are not
+action errors: physically changed observations can require changed actions.
+The saved plots use the same composed-attention computation and the same two
+explicit color-scale definitions, but no absolute scale is claimed comparable
+to LIT. Selection is the largest background action response among the three
+seeds, disclosed as a stress case. No closed-loop success is measured.
