@@ -29,7 +29,11 @@ cd "$REPO"
 export TMPDIR=/tmp PYTHONUNBUFFERED=1
 "$PYTHON" scripts/audit_dit_visual_shortcuts.py --checkpoint "$CHECKPOINT" --output-dir "$OUTPUT/report" "$@"
 AUDIT
-nohup setsid bash "$OUTPUT/run.sh" "$REPO" "$PYTHON" "$CHECKPOINT" "$OUTPUT" "$@" > "$OUTPUT/audit.log" 2>&1 < /dev/null &
+# Open the log in the submitting shell before publishing PID/OUTPUT. A
+# background command's own redirection can otherwise race an immediate tail.
+exec 3>"$OUTPUT/audit.log"
+nohup setsid bash "$OUTPUT/run.sh" "$REPO" "$PYTHON" "$CHECKPOINT" "$OUTPUT" "$@" >&3 2>&1 < /dev/null 3>&- &
 PID=$!
+exec 3>&-
 printf '%s\n' "$PID" > "$OUTPUT/pid"
 printf 'PID=%s\nOUTPUT=%s\nLOG=%s/audit.log\nREPORT=%s/report\n' "$PID" "$OUTPUT" "$OUTPUT" "$OUTPUT"

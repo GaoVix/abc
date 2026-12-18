@@ -62,6 +62,9 @@ their actual locations. Do not substitute a different experiment's dataset.
 
 The wrapper uses nohup setsid, /tmp for process temporary files, persistent
 audit.log and exit_code. AUDIT_OUTPUT_DIR may select an empty new directory.
+The submitting shell opens audit.log before printing the submission paths;
+the background worker inherits that file descriptor, so an immediate reader
+does not depend on worker scheduling to find the log.
 The audit fails rather than overwriting an earlier report. Read report/metadata.json
 for its exact checkpoint, roots, time-offset data manifests and completion status.
 
