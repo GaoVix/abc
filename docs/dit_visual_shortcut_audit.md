@@ -103,3 +103,49 @@ small randomly initialized DiT. The detached wrapper preserved an exit code of
 from the submitting process. These are tool checks, not results for the
 requested trained checkpoint. That checkpoint and a CUDA device are available
 only on the user's node.
+
+## Comparison with LIT Figure 4
+
+The paper's Section IV-E.1 composes action-to-latent and latent-to-image
+attention. This applies structurally to DiT's action-to-camera-query and
+camera-query-to-image attention. The pooling queries are not LIT's trained
+pose-supervised interface; this visualization does not make the models equivalent.
+
+The inspected official LIT main tree and pinned MolmoAct2 dc4aea4 / LeRobot
+b34a920 trees do not supply the Figure-4 heatmap-rendering script or original
+attention values. The project site's slider crops a pre-rendered
+attention-comparison.png: its “50% attention” is a reveal position, not a
+probability or heatmap opacity. The paper's numeric color normalization and
+head/layer/flow-step choices therefore cannot be asserted to match ours.
+
+Run scripts/render_dit_attention_comparison.py on a completed report to render
+its existing arrays, without inference, checkpoint loading or video decoding.
+It outputs raw-RGB and attention rows for the real and sim cases with the
+largest blur-induced joint RMS, separately for each camera:
+
+- relative: valid-content min/max normalized independently in each panel;
+  this makes spatial hot spots visible, but red denotes a panel maximum.
+- shared_probability: zero to one maximum over ALL saved observations,
+  cameras and plotted conditions; this preserves absolute differences within
+  this DiT audit. CLS is excluded from spatial maps and its mass is printed.
+
+Both use an explicitly defined jet-like palette, 45% heat blending and labeled
+color bars. Padding stays unchanged. render_metadata.json records each scale,
+the selected cases and the common maximum. These are transparent display
+conventions, not an exact reproduction of the paper's unknown normalization.
+Only the existing six photometric conditions are shown. They do not reproduce
+the paper's camera/layout/robot/background/language interventions or establish
+matched LIBERO-Plus noise severity.
+
+LIBERO-Plus env_wrapper.py maps sensor-noise conditions to motion blur,
+Gaussian blur, zoom blur, fog and glass blur. The first audit's independent RGB
+Gaussian noise with sigma 0.01 is not that benchmark's sensor-noise protocol.
+Its Gaussian-blur radius 1.2 is also not a verified match to the particular
+condition selected for LIT Figure 4.
+
+Sources:
+- https://arxiv.org/html/2609.12641v1#S4.SS5.SSS1
+- https://github.com/MAGICLAB-NUS/LIT
+- https://magiclab-nus.github.io/LIT/
+- https://github.com/jianmanlincjx/lerobot/blob/b34a920/src/lerobot/policies/molmoact2/modeling_molmoact2.py
+- https://github.com/sylvestf/LIBERO-plus/blob/main/libero/libero/envs/env_wrapper.py
