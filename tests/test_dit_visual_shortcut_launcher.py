@@ -36,6 +36,8 @@ class AuditSubmissionTests(unittest.TestCase):
                 release = root / f"release_{index}"
                 env = dict(os.environ, ABC_PYTHON=str(stub), AUDIT_OUTPUT_DIR=str(output),
                            AUDIT_STUB_RELEASE=str(release))
+                script = "scripts/audit_dit_libero_noise.py" if index % 2 else "scripts/audit_dit_visual_shortcuts.py"
+                env["ABC_AUDIT_SCRIPT"] = script
                 result = subprocess.run(["bash", str(LAUNCHER), str(checkpoint)],
                                         env=env, text=True, capture_output=True, check=True)
                 self.assertIn(f"LOG={output}/audit.log", result.stdout)
@@ -49,6 +51,7 @@ class AuditSubmissionTests(unittest.TestCase):
                 self.assertEqual((output / "exit_code").read_text().strip(), "23")
                 self.assertIn("stub failure visible", log.read_text())
                 self.assertIn("Audit ended: exit_code=23", log.read_text())
+                self.assertIn('"$PYTHON" "$AUDIT_SCRIPT"', (output / "run.sh").read_text())
 
 
 if __name__ == "__main__":
